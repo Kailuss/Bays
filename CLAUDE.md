@@ -2,6 +2,13 @@
 
 Guía para trabajar en este repositorio.
 
+> **Sigue viva (decidido el 2026-10-31)**, por sus descargas: se mantiene y se
+> publica desde aquí. Su código también vive en CodeLover como la zona Editors
+> (`CodeLover/packages/views/editors`), y las dos copias no se sincronizan
+> solas: un arreglo hecho aquí falta en Editors y al revés, así que al cerrar
+> uno se pregunta si se porta. En CodeLover *bay* pasa a *editor*
+> ([#42](https://trello.com/c/HgaIo8UG) de CodeLoverKit); aquí sigue siendo *bay*.
+
 **Idioma**: todo lo que se publica está **en inglés** — los comentarios del
 código, los nombres de los tests, el README y el CHANGELOG. Mantén esa
 convención al tocar `src/`. Este fichero es la excepción y va en español: es la
