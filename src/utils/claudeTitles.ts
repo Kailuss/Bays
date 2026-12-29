@@ -30,7 +30,8 @@ export function matchConversationTitle(
   titles  : readonly string[],
   tabLabel: string,
 ): string | undefined {
-  const prefix = tabLabel.endsWith(TRUNCATION_MARK) ? tabLabel.slice(0, -1) : tabLabel;
+  const truncated = tabLabel.endsWith(TRUNCATION_MARK);
+  const prefix = truncated ? tabLabel.slice(0, -1) : tabLabel;
 
   // A brand-new session shows the generic label, which is a prefix of every
   // title that happens to start with it — matching on it would name whichever
@@ -39,7 +40,7 @@ export function matchConversationTitle(
 
   const matches = new Set<string>();
   for (const title of titles) {
-    if (title.startsWith(prefix)) { matches.add(title); }
+    if (truncated ? title.startsWith(prefix) : title === tabLabel) { matches.add(title); }
   }
 
   return matches.size === 1 ? [...matches][0] : undefined;

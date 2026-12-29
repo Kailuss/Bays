@@ -34,6 +34,8 @@ export function defaultGroupColor(viewColumn: number): BayGroupColor {
 /** Represents an editor group containing multiple bays. */
 export type BayGroup = {
   id         : number;
+  /** Exact public native identity, never serialized as a native command group ID. */
+  nativeGroup?: vscode.TabGroup;
   viewColumn : vscode.ViewColumn;
   /**
    * What `TabGroup.isActive` said the LAST time a group event arrived.
@@ -66,6 +68,7 @@ export type BayGroup = {
 export function createTabGroup(group: vscode.TabGroup): BayGroup {
   return {
     id         : group.viewColumn,
+    nativeGroup: group,
     viewColumn : group.viewColumn,
     isActive   : group.isActive,
     bays       : [],

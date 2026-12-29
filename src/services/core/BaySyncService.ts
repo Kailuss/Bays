@@ -231,6 +231,7 @@ export class BaySyncService {
     const groups: BayGroup[] = [];
     for (const native of vscode.window.tabGroups.all) {
       const group = this.stateService.getGroup(native.viewColumn) ?? createTabGroup(native);
+      group.nativeGroup = native;
       if (group.isActive !== native.isActive) { activeChanged = true; }
       group.isActive = native.isActive;
 

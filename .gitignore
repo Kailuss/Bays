@@ -42,3 +42,7 @@ GEMINI.md
 .github/chatmodes/
 .mcp.json
 mcp.json
+
+# Disposable native acceptance outputs are local evidence, not source fixtures.
+local-tests/*-runtime.json
+local-tests/*.png

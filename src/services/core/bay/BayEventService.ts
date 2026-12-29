@@ -180,7 +180,12 @@ export class BayEventService {
     // STRUCTURAL: a split was created or closed. VS Code renumbers viewColumns,
     // which renames every bay id in those groups (they embed the column); the
     // reconcile matches them back by uri, so the manual order survives.
-    if (event.opened.length > 0 || event.closed.length > 0) {
+    // Reordering existing native groups emits changed-only events too. Their
+    // column-keyed rows must be rebuilt before a header can target the new owner.
+    const nativeGroups = vscode.window.tabGroups.all;
+    const identityMoved = this.stateService.getGroups().some(group => group.nativeGroup
+      && (group.nativeGroup.viewColumn !== group.viewColumn || !nativeGroups.includes(group.nativeGroup)));
+    if (event.opened.length > 0 || event.closed.length > 0 || identityMoved) {
       this.scheduleReconcile();
       return;
     }

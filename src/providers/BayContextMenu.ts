@@ -101,10 +101,12 @@ export class BayContextMenu {
 
     // Any tab can leave for a window of its own, and a chat is the one most
     // often wanted beside the editor rather than inside it.
-    items.push(
-      ...(hasUri ? [] : [{ type: 'separator' } as const]),
-      { id: 'moveToNewWindow', label: t('Move to New Window'), icon: ICONS.menu.newWindow },
-    );
+    if (!locked) {
+      items.push(
+        ...(hasUri ? [] : [{ type: 'separator' } as const]),
+        { id: 'moveToNewWindow', label: t('Move to New Window'), icon: ICONS.menu.newWindow },
+      );
+    }
 
     if (hasUri && this.copilotService.isAvailable()) {
       items.push(
@@ -113,11 +115,17 @@ export class BayContextMenu {
       );
     }
 
+    items.push({ type: 'separator' },
+      { id: 'saveNamedGroup', label: 'Save Named Group…' },
+      { id: 'loadNamedGroup', label: 'Load Saved Group…' },
+      { id: 'manageSavedGroups', label: 'Manage Saved Groups…' });
     return items;
   }
 
   /** Ejecuta el item elegido en el webview. Ignora los ids desconocidos. */
   async execute(actionId: string, bay: Bay): Promise<void> {
+    if (this.stateService.getGroup(bay.state.groupId)?.isLocked
+      && ['close', 'closeOthers', 'closeBelow', 'closeGroup', 'moveToNewWindow', 'sessionGroup'].includes(actionId)) { return; }
     const sessionCommand = CLAUDE_SESSION_COMMANDS[actionId];
     if (sessionCommand) {
       await bay.activate();
@@ -125,6 +133,9 @@ export class BayContextMenu {
       return;
     }
     switch (actionId) {
+      case 'saveNamedGroup': await vscode.commands.executeCommand('bays.saveNamedGroup', bay.state.groupId); break;
+      case 'loadNamedGroup': await vscode.commands.executeCommand('bays.loadNamedGroup'); break;
+      case 'manageSavedGroups': await vscode.commands.executeCommand('bays.manageSavedGroups'); break;
       case 'close'                : await (this.stateService.getHierarchyService()?.closeBayWithVariants(bay) ?? bay.close()); break;
       case 'closeOthers'          : await bay.closeOthers();           break;
       case 'closeBelow'           : await bay.closeBelow(this.stateService.baysBelow(bay)); break;

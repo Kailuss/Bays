@@ -30,7 +30,6 @@
   "No open bays": "No hi ha cap dàrsena oberta",
   "Only one group available": "Només hi ha un grup disponible",
   "Pinned": "Fixat",
-  "Claude is working": "Claude està treballant",
   "Rename Group": "Canvia el nom del grup",
   "Reorder: Coming soon": "Reordena: properament",
   "Select files to add to Copilot Chat context": "Tria els fitxers per afegir al context del xat del Copilot",
@@ -65,5 +64,6 @@
   "Compare with Active Editor": "Compara amb l'editor actiu",
   "Open Changes": "Obre els canvis",
   "Split Right": "Divideix a la dreta",
-  "Move to New Window": "Mou a una finestra nova"
+  "Move to New Window": "Mou a una finestra nova",
+  "Running (observed activity)": "En execució (activitat observada)"
 }

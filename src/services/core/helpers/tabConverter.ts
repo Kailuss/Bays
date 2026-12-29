@@ -157,6 +157,7 @@ export function convertToBay(
   gitService : GitSyncService,
   index?     : number
 ): Bay | null {
+  if (VSTab.input instanceof vscode.TabInputWebview && VSTab.input.viewType.endsWith('bays.editorsPanel')) { return null; }
   const inputData = extractTabInputData(VSTab);
   const { uri, label, description, pathParts, tooltip, fileType, tabType, viewType, originalUri, modifiedUri } = inputData;
   

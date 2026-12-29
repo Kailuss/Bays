@@ -53,7 +53,7 @@ type MessageHandlers = {
 export class BaysWebviewProvider implements vscode.WebviewViewProvider { 
   public static readonly viewType = 'bays';
 
-  private _view?: vscode.WebviewView;
+  private _view?: Pick<vscode.WebviewView, 'webview' | 'title'>;
   private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private _fullRefreshPending = false;
   /** El cliente ha mandado su `ready`: antes de eso, un postMessage se pierde. */
@@ -75,6 +75,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
     private readonly config: ViewConfiguration,
     private readonly productIcons: ProductIconService,
     private readonly atria: AtriaService,
+    private readonly isPanel = false,
   ) {
     this.htmlBuilder  = new BaysHtmlBuilder(_extensionUri, iconManager, context, fileActionRegistry);
     this.variantCloser = new VariantCloser(stateService);
@@ -100,11 +101,26 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
 
   //= WEBVIEW LIFECYCLE
 
+  snapshotRows() {
+    // Read-only diagnostics must not consume the live client's icon delta ledger.
+    const builder = new BaysHtmlBuilder(this._extensionUri, this.iconManager, this.context, this.fileActionRegistry);
+    return builder.buildSections({
+      groups: this.stateService.getGroups(),
+      getBaysInGroup: id => this.stateService.getBaysByGroupId(id),
+      showPath: this.config.current().showFilePath,
+      copilotReady: this.copilotService.isAvailable(),
+    }).sections.flatMap(section => section.bays);
+  }
+
   resolveWebviewView(
     webviewView : vscode.WebviewView,
     _ctx        : vscode.WebviewViewResolveContext,
     _token      : vscode.CancellationToken,
   ): void {
+    this.attachWebview(webviewView);
+  }
+
+  attachWebview(webviewView: Pick<vscode.WebviewView, 'webview' | 'title'>): void {
     this._view = webviewView;
 
     // Configure webview options
@@ -121,11 +137,11 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.onDidReceiveMessage(msg => this.handleMessage(msg as WebviewToHostMessage));
 
     // Set initial panel title to the workspace name
-    webviewView.title = this.getWorkspaceName();
+    webviewView.title = this.isPanel ? 'Editors' : this.getWorkspaceName();
 
     // El shell se asigna UNA vez y no se vuelve a tocar. Lo que cambia viaja por
     // postMessage; ver `BaysHtmlBuilder.buildShell`.
-    webviewView.webview.html = this.htmlBuilder.buildShell(webviewView.webview);
+    webviewView.webview.html = this.htmlBuilder.buildShell(webviewView.webview, this.isPanel);
     this._clientReady = false;
 
     // No se pinta nada aquí: un mensaje enviado a un webview que todavía no ha
@@ -137,6 +153,12 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
    * Reconstruye el HTML completo y lo envía al webview.
    * Pequeño debounce para evitar repintados repetidos cuando cambian muchos eventos.
    */
+  detachWebview(): void {
+    this._view = undefined;
+    this._clientReady = false;
+    if (this._debounceTimer) { clearTimeout(this._debounceTimer); this._debounceTimer = null; }
+  }
+
   refresh(): void {
     if (!this._view || !this._clientReady) { return; }
     this._fullRefreshPending = true;
@@ -179,7 +201,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
     } satisfies RenderMessage);
 
     // Also update the native VS Code panel title
-    this._view.title = this.getWorkspaceName();
+    this._view.title = this.isPanel ? 'Editors' : this.getWorkspaceName();
 
     // Resolve icons that missed the cache in parallel and patch them in
     // (first paint isn't blocked on disk I/O — rows render with a placeholder)
@@ -343,6 +365,9 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
   //= MESSAGE HANDLERS
 
   private readonly messageHandlers: MessageHandlers = {
+    reloadWindow: async () => { await vscode.commands.executeCommand('bays.reloadWindow'); },
+    centreEditors: async () => { await vscode.commands.executeCommand('bays.centreEditors'); },
+    createNativeGroup: async () => { await vscode.commands.executeCommand('bays.createNativeGroup'); },
     ready          : async () => this.handleReady(),
     openBay        : async (msg) => await this.handleOpenBay     (msg.bayId),
     closeBay       : async (msg) => await this.handleCloseBay    (msg.bayId),
@@ -393,6 +418,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
 
   private async handleCloseBay(bayId: string): Promise<void> {
     const bay = this.findBay(bayId);
+    if (bay && this.stateService.getGroup(bay.state.groupId)?.isLocked) { return; }
     if (bay) {
       await (this.stateService.getHierarchyService()?.closeBayWithVariants(bay) ?? bay.close());
     }
@@ -400,6 +426,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
 
   private async handleCloseVariant(bayId: string): Promise<void> {
     const variant = this.findBay(bayId);
+    if (variant && this.stateService.getGroup(variant.state.groupId)?.isLocked) { return; }
     if (!variant) {
       Logger.warn('[Bays] Variant bay not found: ' + bayId);
       this.refresh();
@@ -484,7 +511,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
       // A local reorder always carries target+position (null only happens on
       // cross-group drops); a malformed message just restores the DOM.
       if (!targetBayId || !insertPosition) { this.refresh(); return; }
-      const ok = this.dragDropService.reorderWithinGroup(sourceBayId, targetBayId, insertPosition);
+      const ok = await this.dragDropService.reorderWithinGroup(sourceBayId, targetBayId, insertPosition);
       if (!ok) { this.refresh(); }
       return;
     }
@@ -494,7 +521,7 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
     // If it's rejected (a pinned bay, a locked source group, a tab that can no
     // longer be found), nothing rebuilds: refresh to restore the DOM, otherwise
     // the client-faded block would just vanish.
-    const refusal = await this.dragDropService.moveBetweenGroups(sourceBayId, targetGroupId, targetBayId ?? undefined);
+    const refusal = await this.dragDropService.moveBetweenGroups(sourceBayId, targetGroupId, targetBayId ?? undefined, insertPosition ?? 'before');
     if (!refusal) { return; }
     this.refresh();
     this.reportMoveRefusal(refusal, sourceBayId, targetGroupId);
@@ -540,6 +567,10 @@ export class BaysWebviewProvider implements vscode.WebviewViewProvider {
   private async handleFileAction(bayId: string, actionId: string): Promise<void> {
     const bay = this.findBay(bayId);
     if (!bay?.metadata.uri || !actionId) {
+      return;
+    }
+    if (actionId === 'copyPath') {
+      if (bay.metadata.uri.scheme === 'file') { await bay.copyPath(); }
       return;
     }
 

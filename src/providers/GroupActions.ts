@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { BayGroup, BayGroupColor, GROUP_COLORS, defaultGroupColor, getGroupLabel } from '../models/BayGroup';
 import { GroupCustomizationService } from '../services/ui/GroupCustomizationService';
+import { setOwnedNativeGroupLock } from '../platform/nativeGroups';
+import { NativeTabProtection } from '../platform/nativeTabProtection';
 import { rootColorHex } from '../shared/rootColors';
 
 /**
@@ -42,7 +44,8 @@ const COLOR_NAME: Record<BayGroupColor, string> = {
  * reaplicar la personalización y repintar.
  */
 export class GroupActions {
-  constructor(private readonly customization: GroupCustomizationService) {}
+  private locking = false;
+  constructor(private readonly customization: GroupCustomizationService, private readonly protection?: NativeTabProtection) {}
 
   /** Pide un nombre nuevo. Vaciar el campo devuelve el nombre por defecto. */
   async rename(group: BayGroup): Promise<boolean> {
@@ -91,7 +94,34 @@ export class GroupActions {
   }
 
   async toggleLock(group: BayGroup): Promise<boolean> {
-    await this.customization.setLocked(group.id, !group.isLocked);
-    return true;
+    if (this.locking) { return false; }
+    this.locking = true;
+    try {
+      // A debounced row model can still carry the old column after a native move.
+      // Validate ownership even for Bays-only/opted-out metadata toggles.
+      if (group.nativeGroup && (group.nativeGroup.viewColumn !== group.viewColumn
+        || !vscode.window.tabGroups.all.includes(group.nativeGroup))) {
+        throw new Error('Group identity expired; refresh Editors and retry.');
+      }
+      const nativeProtection = vscode.workspace.getConfiguration('bays').get<boolean>('nativeGroupProtection', false);
+      // Keep the existing Bays-only lock by default, including older hosts.
+      // A durable lease still needs explicit Unlock after opting out.
+      const recovering = group.isLocked && group.nativeGroup && this.protection?.hasLease(group.nativeGroup);
+      if (!nativeProtection && !recovering) {
+        await this.customization.setLocked(group.id, !group.isLocked);
+        return true;
+      }
+      if (!group.nativeGroup || group.nativeGroup.viewColumn !== group.viewColumn) {
+        throw new Error('Group identity expired; refresh Editors and retry.');
+      }
+      if (!group.isLocked) { this.protection?.validate(group.nativeGroup); }
+      await setOwnedNativeGroupLock(group.nativeGroup, !group.isLocked);
+      await this.protection?.set(group.nativeGroup, !group.isLocked);
+      await this.customization.setLocked(group.id, !group.isLocked);
+      return true;
+    } catch (error) {
+      void vscode.window.showWarningMessage(`Editors lock: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    } finally { this.locking = false; }
   }
 }

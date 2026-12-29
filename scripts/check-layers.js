@@ -199,6 +199,8 @@ const FOREIGN_SETTINGS = new Set([
 	'colorTheme',
 	'productIconTheme',
 	'workbench.productIconTheme',
+	// Native sticky-tab guard; read-only precondition before applying protection.
+	'preventPinnedEditorClose',
 	// El workbench contesta estas dos, y por eso se LEEN en vez de duplicarse:
 	// dos números para una misma espera, o dos interruptores para un mismo
 	// movimiento, serían esta vista contradiciendo en voz baja una respuesta que
@@ -439,6 +441,8 @@ function checkCitedIdentifiers() {
 	// (`CSS_ORDER`, `buildTests`) y esos nombres se pudren igual que los de src/.
 	const buildScripts = [
 		path.join(ROOT, 'esbuild.js'),
+		// El runner nativo tambien documenta sus variables reales de ejecucion.
+		path.join(ROOT, 'local-tests', 'native-launch.cjs'),
 		// Recursivo: los modulos compartidos del kit viven un nivel mas abajo (scripts/lib/).
 		...fs.readdirSync(path.join(ROOT, 'scripts'), { recursive: true })
 			.filter(n => n.endsWith('.js'))

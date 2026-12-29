@@ -380,6 +380,9 @@ export type WebviewToHostMessage =
   | DropBayMessage
   | RenameGroupMessage
   | SetGroupColorMessage
+  | { type: 'centreEditors' }
+  | { type: 'reloadWindow' }
+  | { type: 'createNativeGroup' }
   | ToggleGroupLockMessage;
 
 //= HOW A PATH IS WRITTEN

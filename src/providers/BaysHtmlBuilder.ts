@@ -18,7 +18,6 @@ import { FileActionRegistry } from '../services/registry/FileActionRegistry';
 import { bayStateCode } from '../utils/stateIndicator';
 import { getDiffTypeDisplay } from '../constants/diffTypes';
 import { relativeAge } from '../utils/relativeAge';
-import { demoteOrphanVariant } from '../services/core/helpers/tabConverter';
 import { ICONS } from '../shared/icons';
 import { IconRenderer, StylesBuilder, IconKeyRegistry, BuildSectionsOptions, WebviewResourceUris, PendingIcon, PendingIconRequest, BuildSectionsResult } from './html';
 import type { BayView, GroupSection, IconDelta, QuickActionView, VariantView } from '../shared/protocol';
@@ -60,7 +59,7 @@ export class BaysHtmlBuilder {
    * tema es I/O de disco, y ponerla aquí dejaría el panel en blanco hasta
    * tenerla. La rellena el mensaje `themeFont`.
    */
-  buildShell(webview: vscode.Webview): string {
+  buildShell(webview: vscode.Webview, columnActions = false): string {
     const uris  = this.resolveResourceUris(webview);
     const nonce = this.generateNonce();
     const csp   = this.stylesBuilder.buildCSP(webview, nonce);
@@ -89,6 +88,11 @@ export class BaysHtmlBuilder {
 <style id="productIcons"></style>
 </head>
 <body data-enable-dragdrop="false">
+  ${columnActions ? `<nav aria-label="Editors column actions">
+    <button type="button" id="centre-editors" title="Centre in the editor region and shrink to 220px; keep an already-smaller pane">Centre Editors</button>
+    <button type="button" id="reload-window" aria-label="Reload Window" title="Reload this VS Code window after confirmation; may interrupt unsaved edits and running tasks">Reload</button>
+    <button type="button" id="create-native-group" title="Name a new empty native editor split at the far right">Create Native Editor Group…</button>
+  </nav>` : ''}
   <div id="bays"></div>
   <script nonce="${nonce}">window.__l10n = ${bundle};</script>
   <script nonce="${nonce}" src="${uris.webviewScript}"></script>
@@ -118,7 +122,7 @@ export class BaysHtmlBuilder {
     // estado, y su cabecera sola se lee como algo roto.
     const populated = groups
       .map(group => ({ group, bays: getBaysInGroup(group.id) }))
-      .filter(({ bays }) => bays.length > 0);
+      .filter(({ group, bays }) => bays.length > 0 || (group.customLabel && group.nativeGroup?.tabs.length === 0));
 
     // Con un solo grupo no hay cabecera ni acento de color: no hay nada de lo
     // que distinguirlo. El bloqueo, en cambio, sí sigue en pie.
@@ -128,7 +132,7 @@ export class BaysHtmlBuilder {
     const foregroundGroup = activeGroupId();
 
     const sections: GroupSection[] = populated.map(({ group, bays }) => ({
-      header: single ? undefined : {
+      header: single && bays.length > 0 ? undefined : {
         id     : group.id,
         label  : getGroupLabel(group),
         color  : group.color,
@@ -208,50 +212,13 @@ export class BaysHtmlBuilder {
     copilotReady: boolean,
     pendingIcons: PendingIcon[],
   ): BayView[] {
-    // Las previews de markdown son bays de verdad (variantes de su .md), así que
-    // aquí no se filtra nada: se dibujan como fila hija, o como una BAY cuando
-    // su parent no está en esta lista (abajo).
-    const parents  = bays.filter(bay => !bay.metadata.sourceBayId);
-    const variants = bays.filter(bay => bay.metadata.sourceBayId);
-
-    const childrenByParent = new Map<string, Bay[]>();
-    for (const child of variants) {
-      const parentId = child.metadata.sourceBayId as string;
-      const list = childrenByParent.get(parentId);
-      if (list) { list.push(child); } else { childrenByParent.set(parentId, [child]); }
-    }
-
-    // Las fijadas primero. `sort` es estable, así que dentro de cada mitad se
-    // conserva el orden que traía la lista (el del arrastre manual).
-    const sorted = [...parents].sort((a, b) =>
-      Number(b.state.isPinned) - Number(a.state.isPinned));
-
-    const views: BayView[] = sorted.map(parent => {
-      const children = childrenByParent.get(parent.metadata.id) ?? [];
-      return this.buildBay(parent, children, locked, showPath, copilotReady, pendingIcons);
+    // Native tab order is authoritative: no pin-first sorting or variant clustering.
+    // Keep hierarchy metadata for existing actions, but render every native tab once.
+    return bays.map(bay => {
+      const children = bays.filter(child => child.metadata.sourceBayId === bay.metadata.id);
+      const view = this.buildBay(bay, children, locked, showPath, copilotReady, pendingIcons);
+      return { ...view, variants: [] };
     });
-
-    // Una variante cuyo parent no está en esta lista —el fichero se cerró, o la
-    // tab vive en otro grupo— se dibuja como una BAY y nunca como una variante
-    // suelta: una fila de variante sin fila de la que colgar es la forma que
-    // esta lista no puede tener, se la llame como se la llame. Es la misma
-    // degradación que hace el estado cuando un parent no se puede abrir
-    // (`demoteOrphanVariant`), aplicada al pintar para el instante entre que el
-    // parent se va y su variante lo sigue, o para una tab que VS Code abrió en
-    // otro grupo. Lo que pierde es el sangrado y el tipo de diff como rótulo, y
-    // escribe el label nativo, que dice de qué fichero es.
-    // Se pregunta a un Set y no a `parents.some`: aquello es un recorrido de los
-    // padres por cada variante, y esto corre en cada reporte de git.
-    const parentIds = new Set(parents.map(parent => parent.metadata.id));
-    for (const child of variants) {
-      if (parentIds.has(child.metadata.sourceBayId as string)) { continue; }
-      const view = this.buildBay(demoteOrphanVariant(child), [], locked, showPath, copilotReady, pendingIcons);
-      // El host se niega a mover una variante sola (`BayDragDropService`), así
-      // que el cliente no arranca el gesto: arrastrada, solo volvería a su sitio.
-      views.push({ ...view, unmovable: true });
-    }
-
-    return views;
   }
 
   private buildBay(
@@ -263,7 +230,7 @@ export class BaysHtmlBuilder {
     pendingIcons: PendingIcon[],
   ): BayView {
     const hover = this._enableHoverActions;
-    const hasPreviewVariant = children.some(child => child.metadata.diffType === 'preview');
+
 
     return {
       id        : bay.metadata.id,
@@ -279,8 +246,8 @@ export class BaysHtmlBuilder {
       state     : bayStateCode(bay.state),
       canClose  : hover && !locked && bay.state.capabilities.canClose,
       canChat   : hover && copilotReady && !!bay.metadata.uri,
-      quickAction: hover && bay.state.capabilities.canTogglePreview
-        ? this.quickActionFor(bay, hasPreviewVariant)
+      quickAction: hover
+        ? this.quickActionFor(bay)
         : undefined,
       variants  : children.map(child => this.buildVariant(child, locked)),
     };
@@ -311,22 +278,11 @@ export class BaysHtmlBuilder {
     return marker !== undefined ? this.iconKeys.keyFor(marker) : this.iconKeys.keyForHtml(html as string);
   }
 
-  private quickActionFor(bay: Bay, hasPreviewVariant: boolean): QuickActionView | undefined {
+  private quickActionFor(bay: Bay): QuickActionView | undefined {
     if (!this.fileActionRegistry || !bay.metadata.uri) { return undefined; }
 
-    const resolved = this.fileActionRegistry.resolve(
-      bay.metadata.label, bay.metadata.uri, { viewMode: bay.state.viewMode });
-    if (!resolved) { return undefined; }
-
-    // El botón de markdown CREA la variante de preview; en cuanto la bay ya
-    // tiene una (la fila hija "Preview") el botón no puede hacer nada.
-    if (resolved.id === 'openMarkdownPreview' && hasPreviewVariant) { return undefined; }
-
-    return {
-      actionId: resolved.id,
-      icon    : resolved.icon as QuickActionView['icon'],
-      tooltip : resolved.tooltip,
-    };
+    if (bay.metadata.uri.scheme !== 'file') { return undefined; }
+    return { actionId: 'copyPath', icon: ICONS.menu.copyPath, tooltip: vscode.l10n.t('Copy Path') };
   }
 
   //= UTILIDADES

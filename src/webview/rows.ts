@@ -92,7 +92,7 @@ function iconSlot(key: string): HTMLSpanElement {
 function workingSlot(): HTMLSpanElement {
   const slot = el('span', 'bay-icon working');
   slot.appendChild(glyph(ICONS.row.working));
-  setTip(slot, t('Claude is working'));
+  setTip(slot, t('Running (observed activity)'));
   return slot;
 }
 
@@ -289,6 +289,9 @@ export function buildGroupHeader(group: GroupView): HTMLDivElement {
     group.locked ? t('Unlock Group') : t('Lock Group'),
   );
   lock.classList.add('group-lock-btn');
+  lock.title += group.locked
+    ? ' — restore original sticky states'
+    : ' — protect native closes; preview tabs become kept';
   actions.appendChild(lock);
 
   header.appendChild(actions);

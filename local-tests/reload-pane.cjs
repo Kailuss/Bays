@@ -1,0 +1,92 @@
+const vscode = require('vscode');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, label) { for (let n=0;n<160;n++) { if (await fn()) return; await wait(100); } throw Error('Timed out: '+label); }
+exports.run = async () => {
+  assert.equal(process.env.BAYS_LOCAL_TEST, '1');
+  const root = process.env.BAYS_NATIVE_RUNNER_ROOT;
+  assert.ok(root && path.basename(root).startsWith('bays-native-normal-'));
+  const manifest = require('../package.json');
+  const ext = vscode.extensions.getExtension(manifest.publisher + '.' + manifest.name);
+  assert.ok(ext && ext.extensionPath.startsWith(path.join(root, 'extensions') + path.sep), 'test-owned extension required before profile changes');
+  await ext.activate();
+  const {chromium} = require('playwright-core');
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:9537');
+  const page = browser.contexts()[0].pages().find(p=>p.url().includes('workbench'));
+  const result = {version:ext.packageJSON.version, runtimeInput:process.env.BAYS_EXTENSION_PATH||path.resolve(__dirname,'..'),profile:root,checks:[]};
+  const output = path.join(__dirname,'reload-pane-runtime.json');
+  const save = () => fs.writeFileSync(output, JSON.stringify(result,null,2));
+  const passed = name => {result.checks.push(name);save();};
+  const command = (id,...args) => vscode.commands.executeCommand(id,...args);
+  const rects = () => page.locator('.editor-group-container').evaluateAll(ns=>ns.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,width:r.width};}).sort((a,b)=>a.x-b.x));
+  try {
+    await page.setViewportSize({width:1800,height:1000});
+    await vscode.workspace.getConfiguration('window').update('dialogStyle','custom',vscode.ConfigurationTarget.Global);
+    await vscode.workspace.getConfiguration('workbench.editor').update('doubleClickTabToToggleEditorGroupSizes','off',vscode.ConfigurationTarget.Global);
+    const uri = vscode.Uri.file(path.join(root,'workspace','pane-dirty.txt'));fs.writeFileSync(uri.fsPath,'original\n');
+    const doc = await vscode.workspace.openTextDocument(uri);await vscode.window.showTextDocument(doc,{preview:false});
+    const edit = new vscode.WorkspaceEdit();edit.insert(uri,new vscode.Position(0,0),'DIRTY PANE RELOAD SENTINEL\n');await vscode.workspace.applyEdit(edit);
+    const terminal = vscode.window.createTerminal({name:'Reload pane terminal fixture',location:{viewColumn:1}});
+    const pid = await terminal.processId;assert.ok(pid);
+    await command('bays.openEditorsPanel');
+    await command('workbench.action.focusSecondEditorGroup');
+    await command('workbench.action.newGroupRight');
+    const right = vscode.Uri.file(path.join(root,'workspace','pane-right.txt'));fs.writeFileSync(right.fsPath,'right');
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(right),{viewColumn:3,preview:false});
+    await command('bays.repairEditorsColumn');
+    await command('workbench.action.closeSidebar');
+    await command('workbench.action.focusSecondEditorGroup');await wait(800);
+    await command('vscode.setEditorLayout',{orientation:0,groups:[{size:.49},{size:.02},{size:.49}]});await wait(500);
+    await command('bays.rememberEditorsWidth');await wait(1500);
+    let frame;await until(async()=>{for(const f of page.frames())if(await f.locator('#bays .bay').count()){frame=f;return true;}return false;},'actual Editors pane');
+    const button = frame.getByRole('button',{name:'Reload Window',exact:true});
+    assert.equal(await button.count(),1,'actual Editors pane must contain one accessible Reload Window text button');
+    await button.waitFor({state:'visible'});
+    assert.equal(await button.textContent(),'Reload');
+    assert.match(await button.getAttribute('title'),/confirmation/);
+    assert.equal(await page.getByRole('button',{name:'Cancel',exact:true}).count(),0,'startup never prompts');
+    passed('actual-pane-accessible-text-button-no-startup-prompt');
+    const metrics = await frame.locator('nav[aria-label="Editors column actions"]').evaluate(nav=>{
+      const b=nav.querySelector('#reload-window'),c=nav.querySelector('#centre-editors'),r=b.getBoundingClientRect(),cr=c.getBoundingClientRect();
+      return {viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,navWidth:nav.getBoundingClientRect().width,reload:{x:r.x,y:r.y,width:r.width,height:r.height,scrollWidth:b.scrollWidth,clientWidth:b.clientWidth},centre:{x:cr.x,y:cr.y,width:cr.width},whiteSpace:getComputedStyle(b).whiteSpace,tabIndex:b.tabIndex,disabled:b.disabled};
+    });
+    result.metrics=metrics;save();
+    assert.ok(metrics.viewport>=218 && metrics.viewport<=222,JSON.stringify(metrics));
+    assert.ok(metrics.scrollWidth<=metrics.viewport,'no horizontal document overflow');
+    assert.ok(metrics.reload.x>=0 && metrics.reload.x+metrics.reload.width<=metrics.viewport,'Reload entirely inside narrow pane');
+    assert.ok(metrics.reload.scrollWidth<=metrics.reload.clientWidth,'Reload text not clipped');
+    assert.equal(metrics.whiteSpace,'nowrap');assert.equal(metrics.tabIndex,0);assert.equal(metrics.disabled,false);
+    assert.ok(Math.abs(metrics.reload.y-metrics.centre.y)<=1,'Reload is alongside Centre, not overflow');
+    passed('220px-visible-single-line-no-overflow-next-to-centre');
+    const groups = vscode.window.tabGroups.all.map(g=>({group:g,tabs:[...g.tabs]}));
+    const before = await rects(),text=doc.getText();result.before=before;
+    const preserved = async () => {
+      assert.deepEqual(vscode.window.tabGroups.all,groups.map(g=>g.group));
+      for(const g of groups)assert.deepEqual(g.group.tabs,g.tabs);
+      assert.ok(doc.isDirty);assert.equal(doc.getText(),text);
+      assert.ok(vscode.window.terminals.includes(terminal));assert.equal(await terminal.processId,pid);
+      const after=await rects();after.forEach((r,i)=>{assert.ok(Math.abs(r.x-before[i].x)<=3);assert.ok(Math.abs(r.width-before[i].width)<=3);});result.after=after;
+    };
+    await button.click();
+    const cancel=page.getByRole('button',{name:'Cancel',exact:true});await cancel.waitFor({state:'visible'});
+    assert.ok(await page.getByText('Reload this VS Code window?',{exact:true}).isVisible());
+    assert.ok(await page.getByText(/Unsaved edits and running Claude, Hermes or other extensions may be interrupted/).isVisible());
+    await page.screenshot({path:path.join(__dirname,'reload-pane-confirmation.png')});
+    await cancel.click();await wait(600);await preserved();passed('real-pointer-click-existing-confirmation-cancel-preserves-tabs-dirty-terminal-pid-geometry');
+    // Native button semantics: Tab focus, then Enter (not a synthetic click).
+    await frame.getByRole('button',{name:'Centre Editors',exact:true}).focus();
+    await frame.getByRole('button',{name:'Centre Editors',exact:true}).press('Tab');
+    assert.ok(await button.evaluate(b=>document.activeElement===b),'keyboard Tab reaches Reload');
+    const focus=await button.evaluate(b=>({visible:b.matches(':focus-visible'),outline:getComputedStyle(b).outlineStyle}));
+    assert.ok(focus.visible);assert.notEqual(focus.outline,'none');
+    await button.press('Enter');await cancel.waitFor({state:'visible'});await cancel.click();await wait(600);await preserved();
+    passed('keyboard-tab-visible-focus-enter-confirmation-cancel-safe');
+    await button.press('Space');await cancel.waitFor({state:'visible'});await page.keyboard.press('Escape');await wait(600);await preserved();
+    passed('keyboard-space-confirmation-escape-safe');
+    await page.screenshot({path:path.join(__dirname,'reload-pane.png')});
+    result.terminalPid=pid;result.passed=true;save();
+  } catch(error) {result.error=error.stack||String(error);save();throw error;}
+  finally {await browser.close();}
+};

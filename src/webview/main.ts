@@ -5,6 +5,7 @@
 
 import { vscode } from './vscodeApi';
 import type { ReadyMessage } from '../shared/protocol';
+import { initColumnActions } from './columnActions';
 import { initInteractions } from './interactions';
 import { initPathTruncation } from './pathTruncation';
 import { initTooltips } from './tooltip';
@@ -14,8 +15,10 @@ import { initScrollbar } from './scrollbar';
 // todavía no ha registrado su listener se PIERDE, así que el host no pinta hasta
 // oír esto. No se pierde nada por adelantarlo: un mensaje se entrega como tarea
 // NUEVA, y todo lo que va detrás registra su listener dentro de esta misma.
+vscode.setState(vscode.getState() ?? {});
 vscode.postMessage({ type: 'ready' } satisfies ReadyMessage);
 
+initColumnActions();
 initInteractions();
 initPathTruncation();
 initTooltips();
