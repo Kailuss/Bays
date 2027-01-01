@@ -107,7 +107,7 @@
       },
       {
         "view": "bays.editorsLauncher",
-        "contents": "[Open Movable Editors](command:bays.openEditorsPanel)\n[Repair Editors Column](command:bays.repairEditorsColumn)\n[Remember Editors Width](command:bays.rememberEditorsWidth)\n[Restore Editors Width](command:bays.restoreEditorsWidth)\n[Centre Editors](command:bays.centreEditors)\n[Create Native Editor Group\u2026](command:bays.createNativeGroup)\n[Manage Saved Groups\u2026](command:bays.manageSavedGroups)\nRepair moves other live tabs to a content group without reopening. Resize first, then remember width."
+        "contents": "[Open Movable Editors](command:bays.openEditorsPanel)\n[Centre Editors](command:bays.centreEditors)\n[Create Native Editor Group\u2026](command:bays.createNativeGroup)\n[Create Editor Group\u2026](command:bays.createEditorGroup)"
       }
     ],
     "commands": [
@@ -122,18 +122,8 @@
         "category": "Editors"
       },
       {
-        "command": "bays.repairEditorsColumn",
-        "title": "Repair Editors Column",
-        "category": "Editors"
-      },
-      {
-        "command": "bays.rememberEditorsWidth",
-        "title": "Remember Editors Width",
-        "category": "Editors"
-      },
-      {
-        "command": "bays.restoreEditorsWidth",
-        "title": "Restore Editors Width",
+        "command": "bays.createEditorGroup",
+        "title": "Create Editor Group\u2026",
         "category": "Editors"
       },
       {
@@ -150,11 +140,6 @@
       {
         "command": "bays.loadNamedGroup",
         "title": "Load Saved Group\u2026",
-        "category": "Editors"
-      },
-      {
-        "command": "bays.manageSavedGroups",
-        "title": "Manage Saved Groups\u2026",
         "category": "Editors"
       },
       {
@@ -466,11 +451,6 @@
           "default": false,
           "description": "Experimental: explicit group Lock/Unlock also owns the native routing lock and sticky keyboard/mouse close protection. Requires workbench.editor.preventPinnedEditorClose=keyboardAndMouse. Previews become kept. Off preserves the original Bays-only lock; existing native leases are released by explicit Unlock. Native actions require a single horizontal editor row."
         },
-        "bays.autoRememberEditorsWidth": {
-          "type": "boolean",
-          "default": true,
-          "description": "Automatically remember settled Editors widths and resume the saved width after reload in an unchanged horizontal layout. Group topology changes suspend sizing until Remember is run again. Reload after changing this setting."
-        },
         "bays.showFilePath": {
           "type": "boolean",
           "default": true,
@@ -562,7 +542,7 @@
     "vsix": "node scripts/release.js package",
     "release": "node scripts/release.js publish",
     "lint": "eslint src",
-    "test": "node esbuild.js --tests && node --test \"out/test/*.test.js\" && node --test local-tests/reload-window.test.cjs local-tests/editors-column.test.cjs local-tests/native-groups.test.cjs local-tests/column-ui.test.cjs local-tests/saved-groups.test.cjs local-tests/drag-drop.test.cjs local-tests/native-tab-protection.test.cjs local-tests/group-identity.test.cjs local-tests/upstream-compatibility.test.cjs local-tests/native-launch-policy.test.cjs local-tests/group-event.test.cjs local-tests/claude-renames.test.cjs",
+    "test": "node esbuild.js --tests && node --test \"out/test/*.test.js\" && node --test local-tests/reload-window.test.cjs local-tests/editors-column.test.cjs local-tests/native-groups.test.cjs local-tests/column-ui.test.cjs local-tests/saved-groups.test.cjs local-tests/drag-drop.test.cjs local-tests/native-tab-protection.test.cjs local-tests/group-identity.test.cjs local-tests/upstream-compatibility.test.cjs local-tests/native-launch-policy.test.cjs local-tests/group-event.test.cjs local-tests/claude-renames.test.cjs local-tests/visual-groups.test.cjs local-tests/compact-toolbar.test.cjs",
     "compile-tests": "tsc -p tsconfig.integration.json --outDir out",
     "test:integration": "npm run compile-tests && node esbuild.js && vscode-test",
     "test:native": "node local-tests/native-launch.cjs"

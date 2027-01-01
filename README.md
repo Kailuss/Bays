@@ -5,9 +5,8 @@ The tab bar works until it doesn't. Open a dozen files and the tabs shrink, then
 **Bays puts your open editors in a vertical list in the sidebar**, where a name stays readable however many of them there are.
 
 An additional experimental [movable Editors panel](docs/movable-editors.md) can
-live between content groups. It includes dedicated-column repair, separate
-automatic and bookmarked sizing, compact centring, saved groups and optional
-native protection. The original sidebar remains available; see the guide for
+live between content groups. It uses native manual sizing, width-preserving
+centring, compact controls, saved groups and optional native protection. The original sidebar remains available; see the guide for
 supported layouts, native limitations and contributor checks.
 
 ## A list you can actually read

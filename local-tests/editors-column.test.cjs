@@ -83,48 +83,171 @@ function host(initialWidth, automatic = false, initialExclusive = false, persist
     get layout() { return layout; }, set layout(value) { layout = value; },
     tab, activate, async event() { for (const fn of tabEvents) { fn({ opened: [], changed: [], closed: [] }); } await controller.whenIdle(); },
     async focus(g) { activate(g); groupEvents.forEach(fn => fn({ opened: [], changed: [g], closed: [] })); await controller.whenIdle(); },
+    async groupEvent(event) { groupEvents.forEach(fn => fn(event)); await controller.whenIdle(); },
     onGet(fn) { onGet = fn; },
     onWarning(fn) { onWarning = fn; },
     onSet(fn) { onSet = fn; },
   };
 }
 
-test('container width changes preserve chosen pixels while ordinary sash resizing updates intent', async () => {
-  const h=host(undefined,true);h.layout={orientation:0,groups:[{size:511},{size:220},{size:423}]};
-  await h.tick();await h.tick();await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:644},{size:277},{size:533}]};await h.tick();await h.tick();
-  assert.ok(Math.abs(h.layout.groups[1].size-220)<.001,'sidebar growth is not a deliberate pane resize');
-  assert.ok(Math.abs(h.stored.get('editorsColumn.width.v1').share-220/1454)<.001);
-  h.layout={orientation:0,groups:[{size:600},{size:300},{size:554}]};await h.tick();await h.tick();
-  assert.ok(Math.abs(h.stored.get('editorsColumn.width.v1').share-300/1454)<.001,'ordinary same-region manual resize still owns intent');
-  await h.callbacks.get('bays.restoreEditorsWidth')();assert.ok(Math.abs(h.layout.groups[1].size-220)<.001,'explicit bookmark retains pixels across sidebar sizes');
+
+for (const side of ['left', 'right']) {
+ test('content pane removal retains latest manual pixel width: '+side, async()=>{
+  const h=host();h.groups[1].tabs=[h.panelTab];
+  h.layout={orientation:0,groups:[{size:412},{size:263},{size:411}]};
+  await h.controller.observeGeometry();
+  h.layout={orientation:0,groups:[{size:400},{size:320},{size:366}]};
+  await h.controller.observeGeometry();
+  const removed=side==='right'?h.groups.pop():h.groups.shift();
+  h.groups.forEach((g,i)=>g.viewColumn=i+1);
+  h.layout={orientation:0,groups:(side==='right'?[400,686]:[720,366]).map(size=>({size}))};
+  const tabs=h.groups.map(g=>[...g.tabs]);
+  await h.groupEvent({opened:[],closed:[removed],changed:h.groups});
+  assert.equal(h.layout.groups[h.panelTab.group.viewColumn-1].size,320);
+  assert.equal(h.layout.groups.reduce((n,g)=>n+g.size,0),1086);
+  assert.deepEqual(h.groups.map(g=>g.tabs),tabs);
+  assert.ok(h.calls.filter(([id])=>id!=='vscode.getEditorLayout').every(([id])=>id==='vscode.setEditorLayout'));
+  assert.equal(h.calls.filter(([id])=>id==='vscode.setEditorLayout').length,1);
+ });
+}
+test('pane-removal correction refuses changed container, replacement, concurrent resize and disposal',async()=>{
+ for(const race of ['container','replacement','resize','dispose']){
+  const h=host();h.groups[1].tabs=[h.panelTab];h.layout={orientation:0,groups:[{size:412},{size:263},{size:411}]};
+  await h.controller.observeGeometry();const removed=h.groups.pop();
+  h.layout={orientation:0,groups:[{size:412},{size:674}]};
+  if(race==='container')h.layout.groups[0].size=500;
+  if(race==='replacement')h.groups[0]={...h.groups[0]};
+  if(race==='resize')h.onGet(()=>queueMicrotask(()=>{h.layout.groups[1].size=500;}));
+  if(race==='dispose')h.context.subscriptions.forEach(d=>d.dispose());
+  await h.groupEvent({opened:[],closed:[removed],changed:h.groups});
+  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'),race);
+ }
+});
+test('geometry reports only observe and never resize manual sash or focus',async()=>{
+ const h=host();h.groups[1].tabs=[h.panelTab];h.layout={orientation:0,groups:[{size:412},{size:263},{size:411}]};
+ await h.controller.observeGeometry();h.layout.groups[1].size=400;await h.controller.observeGeometry();
+ await h.focus(h.groups[0]);await h.focus(h.panelTab.group);
+ assert.equal(h.layout.groups[1].size,400);assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
 });
 
-test('container minimum clamping keeps chosen intent without repeated writes and allows subsequent manual resize', async () => {
-  const h=host(undefined,true);h.layout={orientation:0,groups:[{size:511},{size:400},{size:423}]};await h.tick();await h.tick();
-  h.layout={orientation:0,groups:[{size:220},{size:300},{size:220}]};
-  h.onSet(value=>{value.groups=[{size:220},{size:300},{size:220}];});await h.tick();
-  assert.equal(h.stored.get('editorsColumn.width.v1').pixels,400,'native clamp must not become chosen intent');
-  const writes=h.calls.filter(([id])=>id==='vscode.setEditorLayout').length;
-  await h.tick();await h.tick();assert.equal(h.calls.filter(([id])=>id==='vscode.setEditorLayout').length,writes,'no resize loop against native minimums');
-  h.layout={orientation:0,groups:[{size:220},{size:280},{size:240}]};await h.tick();await h.tick();
-  assert.equal(h.stored.get('editorsColumn.width.v1').pixels,280,'manual same-region change remains authoritative');
+test('minimum-width native focus expansion restores pixels without a width polling loop',async()=>{
+ const h=host();h.groups[1].tabs=[h.panelTab];h.groups.pop();
+ h.layout={orientation:0,groups:[{size:866},{size:220}]};
+ await h.controller.observeGeometry();await h.focus(h.groups[0]);
+ h.layout={orientation:0,groups:[{size:220},{size:866}]};
+ await h.focus(h.panelTab.group);
+ assert.deepEqual(h.layout.groups.map(g=>g.size),[866,220]);
+ assert.equal(h.calls.filter(([id])=>id==='vscode.setEditorLayout').length,1);
+});
+test('minimum-focus guard never reverts a newer manual width or an unrelated layout change',async()=>{
+ for(const mode of ['manual','unrelated','race']){
+  const h=host();h.groups[1].tabs=[h.panelTab];h.groups.pop();
+  h.layout={orientation:0,groups:[{size:866},{size:220}]};await h.controller.observeGeometry();await h.focus(h.groups[0]);
+  if(mode==='manual'){h.layout={orientation:0,groups:[{size:686},{size:400}]};await h.controller.observeGeometry();}
+  else if(mode==='unrelated')h.layout={orientation:0,groups:[{size:412},{size:674}]};
+  else {h.layout={orientation:0,groups:[{size:220},{size:866}]};h.onGet(()=>queueMicrotask(()=>{h.layout.groups[1].size=500;}));}
+  await h.focus(h.panelTab.group);
+  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'),mode);
+ }
 });
 
+test('saved legacy widths and bookmarks are retained but never replayed or updated', async () => {
+  const state = new Map([['editorsColumn.width.v1', {pixels:220,share:.15,column:2,count:3}], ['editorsColumn.bookmark.v1', {pixels:700}], ['editorsColumn.exclusive.v1', true]]);
+  const before = JSON.stringify([...state]);
+  const h = host(undefined, true, false, state);
+  h.groups[1].tabs = [h.panelTab];
+  h.controller.refresh();
+  for (const pixels of [220,240,320,400]) {
+    h.layout = {orientation:0,groups:[{size:500},{size:pixels},{size:500}]};
+    await h.tick(); await h.tick(); await h.focus(h.groups[0]); await h.focus(h.panelTab.group);
+    assert.equal(h.layout.groups[1].size,pixels);
+  }
+  assert.equal(JSON.stringify([...h.stored]),before,'no width migration or data deletion');
+  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
+});
+for (const scenario of ['startup','manual-sash','container','same-group-close','last-content-group-close','group-permutation','replacement','transient-topology','echo','background','dispose']) {
+ test('native-owned sizing never writes a layout on '+scenario,async()=>{
+  const h=host({pixels:220,share:.15,column:2,count:3},true);
+  h.groups[1].tabs=[h.panelTab];h.controller.refresh();
+  h.layout={orientation:0,groups:[{size:500},{size:400},{size:500}]};
+  if(scenario==='manual-sash')h.layout.groups[1].size=320;
+  if(scenario==='container')h.layout.groups[0].size=800;
+  if(scenario==='same-group-close')h.groups[0].tabs=[];
+  if(scenario==='last-content-group-close'){h.groups.pop();h.layout.groups.pop();}
+  if(scenario==='group-permutation'){h.groups.reverse();h.groups.forEach((g,i)=>g.viewColumn=i+1);}
+  if(scenario==='replacement')h.groups[0]={...h.groups[0]};
+  if(scenario==='transient-topology'){h.groups.push({viewColumn:4,tabs:[]});await h.focus(h.panelTab.group);h.groups.pop();}
+  if(scenario==='background')h.tab(h.groups[0],{type:'background'});
+  if(scenario==='dispose')h.context.subscriptions.forEach(d=>d.dispose());
+  const expected=JSON.stringify(h.layout);
+  await h.event();await h.tick();await h.tick();await h.focus(h.groups[0]);await h.focus(h.panelTab.group);
+  if(scenario==='echo')for(let n=0;n<5;n++)await h.focus(h.panelTab.group);
+  assert.equal(JSON.stringify(h.layout),expected);
+  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
+ });
+}
+test('no width timer or rejected command survives activation',()=>{
+ const h=host(undefined,true);
+ for(const name of ['rememberEditorsWidth','restoreEditorsWidth','repairEditorsColumn'])assert.ok(!h.callbacks.has('bays.'+name));
+ const source=fs.readFileSync(path.join(root,'src/platform/editorsColumn.ts'),'utf8');
+ assert.doesNotMatch(source,/setInterval|autoRememberEditorsWidth/);
+ assert.equal(h.statuses[0].command,'');
+ assert.match(h.statuses[0].text,/test-running-version/);
+});
+test('native panel publication adopts exclusivity without a manual repair action',async()=>{
+ const h=host();h.groups[1].tabs=[];h.controller.refresh();
+ assert.equal(h.controller.diagnostics().enabled,false);
+ h.groups[1].tabs=[h.panelTab];await h.event();
+ assert.equal(h.controller.diagnostics().enabled,true);
+ assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
+});
+test('new-column initialization waits for its native panel tab rather than missing async creation',async()=>{
+ const h=host();h.groups[1].tabs=[];h.layout={orientation:0,groups:[{size:500},{size:500},{size:500}]};
+ const initializing=h.controller.initializeNewColumn();await Promise.resolve();await Promise.resolve();
+ h.groups[1].tabs=[h.panelTab];await h.event();await initializing;
+ assert.equal(h.layout.groups[1].size,240,'async native tab publication still receives one-time initial width');
+});
+test('pending new-column initialization cancels on panel disposal without a layout write',async()=>{
+ const h=host();h.groups[1].tabs=[];
+ const initializing=h.controller.initializeNewColumn();await Promise.resolve();await Promise.resolve();
+ for(const fn of [...h.disposeEvents])fn();await initializing;
+ assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
+});
+test('new-column initialization requests240 once, only for its exact dedicated group',async()=>{
+ const h=host();h.groups[1].tabs=[h.panelTab];h.layout={orientation:0,groups:[{size:500},{size:500},{size:500}]};
+ await h.controller.initializeNewColumn();
+ assert.equal(h.layout.groups[1].size,240);
+ const count=h.calls.filter(([id])=>id==='vscode.setEditorLayout').length;
+ h.layout.groups[1].size=400;await h.controller.revealPanel();await h.focus(h.groups[0]);await h.tick();
+ assert.equal(h.layout.groups[1].size,400);
+ assert.equal(h.calls.filter(([id])=>id==='vscode.setEditorLayout').length,count);
+});
+test('initial compact sizing refuses mixed panes and concurrent membership, topology or resize',async()=>{
+ for(const scenario of ['mixed','tabs','topology','resize']){
+  const h=host();if(scenario!=='mixed')h.groups[1].tabs=[h.panelTab];
+  h.layout={orientation:0,groups:[{size:500},{size:500},{size:500}]};
+  if(scenario!=='mixed')h.onGet(()=>{if(scenario==='tabs')h.tab(h.groups[0],{});if(scenario==='topology'){h.groups.reverse();h.groups.forEach((g,i)=>g.viewColumn=i+1);}if(scenario==='resize')queueMicrotask(()=>h.layout.groups[0].size=400);});
+  await h.controller.initializeNewColumn();
+  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'),scenario);
+ }
+});
+test('Centre preserves current pre-focus width instead of legacy memory or220 target',async()=>{
+ for(const width of [150,220,240,320,400,700]){
+  const h=host({pixels:220,share:.15,column:2,count:3},true);
+  h.layout={orientation:0,groups:[{size:500},{size:width},{size:900}]};
+  const tabs=h.groups.map(g=>[...g.tabs]);
+  await h.callbacks.get('bays.centreEditors')();
+  assert.deepEqual(h.layout.groups.map(g=>g.size),[700,width,700]);
+  assert.deepEqual(h.groups.map(g=>g.tabs),tabs);
+  const count=h.calls.filter(([id])=>id==='vscode.setEditorLayout').length;
+  await h.focus(h.groups[0]);await h.focus(h.groups[1]);await h.tick();
+  assert.equal(h.layout.groups[1].size,width);
+  assert.equal(h.calls.filter(([id])=>id==='vscode.setEditorLayout').length,count);
+ }
+});
 test('visible-panel launcher is a strict no-op without a native reveal or sizing read', async () => {
   const h=host(undefined,true);h.onReveal(()=>assert.fail('visible panel must not be revealed'));
   await h.controller.revealPanel();assert.deepEqual(h.calls,[]);
-});
-
-test('necessary hidden-panel reveal restores current native pixels, not stale saved shares, before observation', async () => {
-  const h=host(undefined,true);h.layout={orientation:0,groups:[{size:644},{size:220},{size:590}]};await h.tick();await h.tick();await h.callbacks.get('bays.rememberEditorsWidth')();
-  const bookmark=JSON.stringify(h.stored.get('editorsColumn.bookmark.v1'));
-  h.panel.visible=false;h.layout={orientation:0,groups:[{size:511},{size:220},{size:423}]};
-  h.onReveal(()=>{h.layout={orientation:0,groups:[{size:220},{size:714},{size:220}]};h.showPanel();});
-  await h.controller.revealPanel();assert.deepEqual(h.layout.groups.map(g=>g.size),[511,220,423]);
-  assert.equal(JSON.stringify(h.stored.get('editorsColumn.bookmark.v1')),bookmark);
-  await h.tick();await h.tick();assert.ok(Math.abs(h.stored.get('editorsColumn.width.v1').share-220/1154)<.0001);
-  assert.equal(h.viewEvents.size,0);assert.equal(h.disposeEvents.size,0);
 });
 
 test('hidden reveal abandons correction on changed tab membership, topology or active identity', async () => {
@@ -144,198 +267,13 @@ test('hidden reveal rejects concurrent user resize between post-reveal readbacks
 test('hidden reveal failure releases listeners and queue for subsequent controls', async () => {
   const h=host();h.panel.visible=false;h.onReveal(()=>{throw Error('native reveal refused');});
   await h.controller.revealPanel();assert.equal(h.viewEvents.size,0);assert.equal(h.disposeEvents.size,0);
-  await h.callbacks.get('bays.rememberEditorsWidth')();assert.ok(h.stored.has('editorsColumn.bookmark.v1'));
+  await h.callbacks.get('bays.centreEditors')();assert.equal(h.notices.length,1);
 });
 
 test('hidden panel disposal cancels pending reveal without a layout write or blocked queue', async () => {
   const h=host();h.panel.visible=false;h.onReveal(()=>h.disposeEvents.forEach(fn=>fn()));
   await h.controller.revealPanel();assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
   assert.equal(h.viewEvents.size,0);assert.equal(h.disposeEvents.size,0);
-});
-
-test('an undismissed warning cannot stall Centre, Remember, Restore or automatic sizing', async () => {
-  const h=host();let warned;
-  const shown=new Promise(resolve=>{warned=resolve;});
-  h.onWarning(()=>{warned();return new Promise(()=>{});});
-  h.layout={orientation:1,groups:[{size:.35},{size:.15},{size:.5}]};
-  const rejectedCentre=h.callbacks.get('bays.centreEditors')();await shown;
-  h.layout={orientation:0,groups:[{size:.35},{size:.15},{size:.5}]};
-  const next=h.callbacks.get('bays.rememberEditorsWidth')();
-  const completed=await Promise.race([Promise.all([rejectedCentre,next]).then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),60))]);
-  assert.equal(completed,true,'a nonmodal warning must not keep the entire command queue waiting for dismissal');
-  assert.equal(h.stored.get('editorsColumn.width.v1').share,.15);
-});
-
-test('automatic latest-width tracking must not overwrite the explicit Remember bookmark used by Restore', async () => {
-  const h=host(undefined,true);await h.tick();await h.tick();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:.3},{size:.3},{size:.4}]};await h.tick();await h.tick();
-  await h.callbacks.get('bays.restoreEditorsWidth')();
-  assert.ok(Math.abs(h.layout.groups[1].size-.15)<.0001,'Restore must return to the explicitly remembered width, not the auto-overwritten latest width');
-});
-
-test('bookmark survives automatic resize, internal Centre and reconstructed controller independently of latest intent', async () => {
-  const h=host(undefined,true);await h.tick();await h.tick();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:.25},{size:.3},{size:.45}]};await h.tick();await h.tick();
-  await h.callbacks.get('bays.centreEditors')();
-  assert.equal(h.stored.get('editorsColumn.bookmark.v1').share,.15);
-  const reloaded=host(undefined,true,false,h.stored);await reloaded.tick();
-  assert.ok(Math.abs(reloaded.layout.groups[1].size-.3)<.0001,'reload resumes latest, not the explicit bookmark');
-  await reloaded.callbacks.get('bays.restoreEditorsWidth')();
-  assert.ok(Math.abs(reloaded.layout.groups[1].size-.15)<.0001);
-  await reloaded.focus(reloaded.groups[0]);await reloaded.tick();await reloaded.tick();
-  assert.ok(Math.abs(reloaded.layout.groups[1].size-.15)<.0001,'observer/focus cannot undo explicit Restore');
-});
-
-test('explicit Restore wins over a queued focus repair and an observer already reading the old latest width', async () => {
-  const h=host(undefined,true);await h.tick();await h.tick();await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:.3},{size:.3},{size:.4}]};await h.tick();await h.tick();
-  h.onGet(()=>{void h.focus(h.groups[0]);void h.callbacks.get('bays.restoreEditorsWidth')();});
-  await h.tick();await h.controller.whenIdle();
-  assert.ok(Math.abs(h.layout.groups[1].size-.15)<.0001);
-  assert.equal(h.stored.get('editorsColumn.width.v1').share,.15);
-  await h.tick();await h.tick();assert.ok(Math.abs(h.layout.groups[1].size-.15)<.0001);
-});
-
-test('legacy memory is preserved before automatic tracking can replace it', async () => {
-  const h=host({share:.15,column:2,count:3},true);await h.tick();
-  h.layout={orientation:0,groups:[{size:.3},{size:.3},{size:.4}]};await h.tick();await h.tick();
-  const reloaded=host(undefined,true,false,h.stored);await reloaded.tick();
-  await reloaded.callbacks.get('bays.restoreEditorsWidth')();
-  assert.ok(Math.abs(reloaded.layout.groups[1].size-.15)<.0001);
-});
-
-test('failed explicit Restore preserves both bookmark and latest intent and never poisons the next command', async () => {
-  const h=host(undefined,true);await h.tick();await h.tick();await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:.3},{size:.3},{size:.4}]};await h.tick();await h.tick();
-  h.onSet(()=>{throw Error('native sizing refused');});h.onWarning(()=>new Promise(()=>{}));
-  await h.callbacks.get('bays.restoreEditorsWidth')();
-  assert.equal(h.stored.get('editorsColumn.width.v1').share,.3);
-  assert.equal(h.stored.get('editorsColumn.bookmark.v1').share,.15);
-  await h.callbacks.get('bays.restoreEditorsWidth')();assert.ok(Math.abs(h.layout.groups[1].size-.15)<.0001);
-});
-
-test('native minimum constraint cannot claim or persist a successful explicit Restore', async () => {
-  const h=host(undefined,true);await h.tick();await h.tick();await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout={orientation:0,groups:[{size:.3},{size:.3},{size:.4}]};await h.tick();await h.tick();
-  h.onSet(arg=>{arg.groups=[{size:.3},{size:.3},{size:.4}];});
-  await h.callbacks.get('bays.restoreEditorsWidth')();
-  assert.equal(h.stored.get('editorsColumn.width.v1').share,.3,'native refusal must not commit requested latest intent');
-  assert.match(h.notices.at(-1),/minimum|constraint/i);
-});
-
-test('explicit Restore reports no bookmark and successful no-op without waiting for notification dismissal', async () => {
-  const h=host();h.onWarning(()=>new Promise(()=>{}));
-  await h.callbacks.get('bays.restoreEditorsWidth')();assert.match(h.notices.at(-1),/Remember Width/);
-  await h.callbacks.get('bays.rememberEditorsWidth')();h.notices.length=0;
-  await h.callbacks.get('bays.restoreEditorsWidth')();assert.match(h.notices.at(-1)||'',/restored|already/i);
-});
-
-test('reloaded dedicated column resumes prior repair consent without passive focus or layout writes', async () => {
-  const h = host({ share: .15, column: 2, count: 3 }, false, true);
-  h.groups[1].tabs = [h.panelTab];
-  h.controller.refresh();
-  await h.tick(); await h.tick();
-  assert.match(h.statuses[0].text, /exclusive/);
-  assert.ok(h.calls.every(([id]) => id === 'vscode.getEditorLayout'), 'resume consent only reads layout, never mutates it or focus');
-  const incoming = h.tab(h.groups[1], { type: 'active-targeted-after-reload' });
-  h.activate(h.groups[1], incoming);
-  await h.event();
-  assert.deepEqual(h.groups[1].tabs, [h.panelTab]);
-  assert.ok(h.groups[0].tabs.includes(incoming));
-});
-
-test('automatic width captures settled manual sizing and restores it on native focus without Remember', async () => {
-  const h = host(undefined, true);
-  await h.tick(); await h.tick(); await h.tick();
-  assert.equal(h.stored.get('editorsColumn.width.v1')?.share, .15, 'automatic initial width capture missing');
-  h.layout = { orientation: 0, groups: [{ size: .3 }, { size: .2 }, { size: .5 }] };
-  await h.tick(); await h.tick();
-  assert.equal(h.stored.get('editorsColumn.width.v1').share, .2, 'settled resize updates saved intent');
-  h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .6 }, { size: .2 }] };
-  await h.focus(h.groups[0]);
-  assert.equal(h.layout.groups[1].size, .2, 'focus expansion must not become saved intent');
-  assert.deepEqual(h.layout.groups.map(g => g.size), [.3, .2, .5], 'automatic sizing also preserves the chosen column position');
-  assert.equal(h.stored.get('editorsColumn.width.v1').share, .2);
-  h.layout = { orientation: 0, groups: [{ size: .6 }, { size: .2 }, { size: .2 }] };
-  await h.focus(h.groups[2]);
-  assert.deepEqual(h.layout.groups.map(g => g.size), [.3, .2, .5], 'position must restore even when middle width itself did not change');
-});
-
-test('automatic width resumes saved intent after reload but refuses topology changes, focus races and disposal', async () => {
-  const saved = { share: .12, column: 2, count: 3 };
-  const resumed = host(saved, true);
-  await resumed.tick();
-  assert.equal(resumed.layout.groups[1].size, .12, 'automatic resume must not require Restore');
-  const replaced = host(undefined, true);
-  await replaced.tick(); await replaced.tick();
-  replaced.groups[0] = { ...replaced.groups[0] };
-  await replaced.focus(replaced.groups[2]);
-  replaced.layout.groups[1].size = .4;
-  await replaced.tick(); await replaced.tick();
-  assert.equal(replaced.stored.get('editorsColumn.width.v1').share, .15, 'topology replacement cannot inherit sizing consent');
-  const raced = host(undefined, true);
-  await raced.tick();
-  raced.onGet(() => { void raced.focus(raced.groups[0]); });
-  await raced.tick();
-  assert.equal(raced.stored.size, 0, 'focus race cannot capture expanded width');
-  const disposed = host(undefined, true);
-  await disposed.tick();
-  disposed.onGet(() => disposed.context.subscriptions.forEach(d => d.dispose()));
-  await disposed.tick();
-  assert.equal(disposed.stored.size, 0, 'disposed observer cannot persist late results');
-});
-
-test('Centre also shrinks a wide Editors pane to 220px without replacing the explicit width bookmark', async () => {
-  const h=host(undefined,true);
-  h.layout={orientation:0,groups:[{size:250},{size:700},{size:504}]};
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  const bookmark=JSON.stringify(h.stored.get('editorsColumn.bookmark.v1'));
-  await h.callbacks.get('bays.centreEditors')();
-  assert.deepEqual(h.layout.groups.map(g=>g.size),[617,220,617],'Centre must both narrow and centre an oversized pane');
-  assert.equal(JSON.stringify(h.stored.get('editorsColumn.bookmark.v1')),bookmark,'Centre must not replace the explicit Remember bookmark');
-  await h.tick();await h.tick();
-  assert.equal(h.layout.groups[1].size,220,'automatic tracking must retain the new compact width');
-});
-
-test('Centre adopts native clamped readback as latest intent without changing the explicit bookmark', async () => {
-  const h=host(undefined,true);
-  h.layout={orientation:0,groups:[{size:250},{size:700},{size:504}]};
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  const bookmark=JSON.stringify(h.stored.get('editorsColumn.bookmark.v1'));
-  h.onSet(value=>{assert.equal(value.groups[1].size,220);value.groups=[{size:607},{size:240},{size:607}];});
-  await h.callbacks.get('bays.centreEditors')();
-  assert.equal(h.stored.get('editorsColumn.width.v1').pixels,240,'native constraint readback, not promised universal220 minimum');
-  assert.equal(JSON.stringify(h.stored.get('editorsColumn.bookmark.v1')),bookmark);
-  await h.tick();await h.tick();assert.equal(h.layout.groups[1].size,240);
-});
-
-test('Centre never widens a sub-target pane from stale armed shares or a changed editor region', async () => {
-  for (const scenario of ['region-growth','manual-smaller']) {
-    const h=host(undefined,true);
-    h.layout={orientation:0,groups:[{size:400},{size:150},{size:450}]};
-    await h.callbacks.get('bays.rememberEditorsWidth')();
-    const bookmark=JSON.stringify(h.stored.get('editorsColumn.bookmark.v1'));
-    h.layout=scenario==='region-growth'
-      ? {orientation:0,groups:[{size:800},{size:150},{size:1050}]}
-      : {orientation:0,groups:[{size:430},{size:100},{size:470}]};
-    const smaller=h.layout.groups[1].size;
-    await h.callbacks.get('bays.centreEditors')();
-    assert.equal(h.layout.groups[1].size,smaller,scenario+': no deliberate widening below220');
-    assert.equal(h.layout.groups[0].size,h.layout.groups[2].size);
-    assert.equal(JSON.stringify(h.stored.get('editorsColumn.bookmark.v1')),bookmark);
-  }
-});
-
-test('automatic centring commits the new side geometry instead of replaying the previous position', async () => {
-  const h = host(undefined, true);
-  await h.tick(); await h.tick();
-  h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .6 }, { size: .2 }] };
-  await h.callbacks.get('bays.centreEditors')();
-  h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .6 }, { size: .2 }] };
-  await h.focus(h.groups[0]);
-  assert.deepEqual(h.layout.groups.map(g => g.size), [.425, .15, .425]);
 });
 
 test('Centre moves a valid off-centre Editors group into the middle without moving or recreating its tabs', async () => {
@@ -363,24 +301,29 @@ test('Centre Editors keeps an already-smaller middle width and equalizes sides w
   assert.ok(h.calls.every(([id]) => /^vscode\.(get|set)EditorLayout$/.test(id)));
 });
 
-test('armed width suspends when a native group is replaced despite identical count/columns', async () => {
-  const h = host();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.groups[0] = { ...h.groups[0], tabs: [...h.groups[0].tabs] };
-  h.layout.groups[1].size = .3;
-  await h.focus(h.groups[2]);
-  assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 0);
-  assert.match(h.statuses[0].tooltip, /suspended.*Remember/i);
-  await h.callbacks.get('bays.restoreEditorsWidth')();
-  assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 0, 'stale armed topology requires fresh Remember');
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout.groups[1].size = .5;
-  await h.focus(h.groups[0]);
-  assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 1);
+test('Centre normalizes a nested grid into left-content / Editors / right-content',async()=>{
+  const h=host(undefined,true);const tabs=h.groups.flatMap(g=>g.tabs);
+  h.layout={orientation:1,groups:[{size:500,groups:[{size:250},{size:250}]},{size:500}]};
+  h.onReveal(()=>{h.layout={orientation:0,groups:[{size:220},{size:1006},{size:220}]};});
+  await h.callbacks.get('bays.centreEditors')();
+  assert.equal(h.layout.orientation,0);
+  assert.equal(h.layout.groups.length,3);
+  assert.ok(h.layout.groups.every(g=>!g.groups));
+  assert.deepEqual(new Set(h.groups.flatMap(g=>g.tabs)),new Set(tabs));
+  assert.deepEqual(h.panelTab.group.tabs,[h.panelTab]);
+  assert.ok(h.layout.groups[1].size<=240,'normalization uses a safe initial default');
 });
 
-test('Centre refuses off-centre/nested/floating layouts and races without moving groups or tabs', async () => {
-  for (const change of ['offcentre', 'nested', 'floating', 'tabrace', 'resize']) {
+test('Centre creates the missing content side from two groups',async()=>{
+  const h=host(undefined,true);h.groups.pop();h.layout={orientation:0,groups:[{size:500},{size:500}]};
+  h.onSet(value=>{if(value.groups.length===3)h.groups.push({viewColumn:3,tabs:[]});});
+  await h.callbacks.get('bays.centreEditors')();
+  assert.equal(h.groups.length,3);assert.equal(h.panel.viewColumn,2);
+  assert.equal(h.layout.groups.length,3);
+});
+
+test('Centre refuses off-centre/nested/floating layouts and races without moving groups or tabs' , async () => {
+  for (const change of ['offcentre', 'floating', 'tabrace', 'resize']) {
     const h = host();
     if (change === 'offcentre') { h.groups[1].viewColumn = 1; }
     if (change === 'nested') { h.layout.groups[0].groups = [{ size: 1 }]; }
@@ -393,43 +336,10 @@ test('Centre refuses off-centre/nested/floating layouts and races without moving
   }
 });
 
-test('transient topology changes suspend sizing even if count and identity return before focus changes', async () => {
-  const h = host();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.groups.push({ viewColumn: 4, tabs: [] });
-  await h.focus(h.groups[1]);
-  h.groups.pop();
-  h.layout.groups[1].size = .3;
-  await h.focus(h.groups[0]);
-  assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 0);
-});
-
-test('recreated Editors native group requires new explicit Repair rather than inheriting routing consent', async () => {
-  const h = host();
-  await h.callbacks.get('bays.repairEditorsColumn')();
-  h.groups[1] = { ...h.groups[1], tabs: [h.panelTab] };
-  const incoming = h.tab(h.groups[1], { type: 'new-layout-file' });
-  h.activate(h.groups[1], incoming);
-  const before = h.calls.length;
-  await h.event();
-  assert.equal(h.calls.length, before);
-  assert.ok(h.groups[1].tabs.includes(incoming));
-  assert.match(h.statuses[0].tooltip, /not requested/);
-});
-
-test('duplicate or noncontiguous native columns refuse size-only Centre and Repair without native mutations', async () => {
-  for (const action of ['centreEditors', 'repairEditorsColumn']) {
-    const h = host(); h.groups[2].viewColumn = 2;
-    await h.callbacks.get(`bays.${action}`)();
-    assert.ok(h.calls.every(([id]) => id === 'vscode.getEditorLayout'));
-    assert.equal(h.notices.length, 1);
-  }
-});
-
 test('explicit repair separates pre-existing dirty Untitled and native-locks verified Editors group without close/reopen or pin edits', async () => {
   const h = host();
   assert.equal(h.calls.length, 0, 'passive activation must not touch live tabs');
-  await h.callbacks.get('bays.repairEditorsColumn')();
+  await h.controller.ensureExclusive();
   assert.deepEqual(h.groups[1].tabs, [h.panelTab]);
   assert.ok(h.groups[0].tabs.includes(h.dirty));
   assert.equal(h.dirty.input.text, 'unsaved stays here');
@@ -442,7 +352,7 @@ test('explicit repair separates pre-existing dirty Untitled and native-locks ver
 
 test('after repair, active ordinary Untitled and explicit targeted opaque tabs relocate live with event-loop reentry bounded', async () => {
   const h = host();
-  await h.callbacks.get('bays.repairEditorsColumn')();
+  await h.controller.ensureExclusive();
   for (const input of [{ type: 'untitled', text: 'new dirty text' }, { type: 'opaque', session: 'same live instance' }]) {
     const incoming = h.tab(h.groups[1], input, { isDirty: true });
     h.activate(h.groups[1], incoming);
@@ -457,7 +367,7 @@ test('after repair, active ordinary Untitled and explicit targeted opaque tabs r
 test('repair refuses ambiguous floating-window group ordinals before native focus, lock or move', async () => {
   const h = host();
   h.groups.push({ viewColumn: 4, tabs: [], isActive: false });
-  await h.callbacks.get('bays.repairEditorsColumn')();
+  await h.controller.ensureExclusive();
   assert.ok(h.groups[1].tabs.includes(h.dirty));
   assert.ok(h.calls.every(([id]) => id === 'vscode.getEditorLayout'));
   assert.equal(h.notices.length, 1);
@@ -465,7 +375,7 @@ test('repair refuses ambiguous floating-window group ordinals before native focu
 
 test('incoming relocation collapses native multiselection so it never carries the Editors panel along', async () => {
   const h = host();
-  await h.callbacks.get('bays.repairEditorsColumn')();
+  await h.controller.ensureExclusive();
   const incoming = h.tab(h.groups[1], { type: 'targeted-file' });
   h.activate(h.groups[1], incoming);
   h.groups[1].selected = [h.panelTab, incoming];
@@ -475,7 +385,7 @@ test('incoming relocation collapses native multiselection so it never carries th
 });
 
 test('background foreign tabs auto-repair on the next deliberate column focus, never during passive output', async () => {
-  const h=host();await h.callbacks.get('bays.repairEditorsColumn')();
+  const h=host();await h.controller.ensureExclusive();
   await h.focus(h.groups[2]);
   const incoming=h.tab(h.panelTab.group,{type:'background-target'});
   const calls=h.calls.length;await h.event();assert.equal(h.calls.length,calls,'passive output must not steal focus');
@@ -484,136 +394,19 @@ test('background foreign tabs auto-repair on the next deliberate column focus, n
   assert.ok(h.groups[0].tabs.includes(incoming));
 });
 
-test('inactive targeted opens do not steal focus; explicit repair safely relocates them', async () => {
-  const h = host();
-  await h.callbacks.get('bays.repairEditorsColumn')();
-  h.activate(h.groups[2], h.terminal);
-  const incoming = h.tab(h.groups[1], { type: 'background-webview' });
-  const start = h.calls.length;
-  await h.event();
-  assert.equal(h.calls.length, start, 'background opens must not focus a terminal or editor');
-  assert.ok(h.groups[1].tabs.includes(incoming));
-  await h.callbacks.get('bays.repairEditorsColumn')();
-  await h.controller.whenIdle();
-  assert.ok(h.groups[0].tabs.includes(incoming));
-  assert.equal(h.notices.length, 0, 'repair-generated selection events must not queue a duplicate stale move');
+test('background foreign tabs remain passive until deliberate Editors focus',async()=>{
+ const h=host();await h.controller.ensureExclusive();await h.focus(h.groups[2]);
+ const incoming=h.tab(h.panelTab.group,{type:'background-webview'}),start=h.calls.length;
+ await h.event();assert.equal(h.calls.length,start);
+ await h.focus(h.panelTab.group);assert.ok(h.groups[0].tabs.includes(incoming));assert.equal(h.notices.length,0);
 });
-
-test('remembered middle width survives plain-focus auto-expansion without equal thirds or membership changes', async () => {
-  const h = host();
-  const remember = h.callbacks.get('bays.rememberEditorsWidth');
-  assert.equal(typeof remember, 'function', 'explicit Remember Editors Width command is missing');
-  await remember();
-  const before = h.groups.map(g => [...g.tabs]);
-  await h.focus(h.groups[0]);
-  h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .3 }, { size: .5 }] };
-  await h.focus(h.groups[1]);
-  assert.ok(Math.abs(h.layout.groups[1].size - .15) < 1e-9);
-  assert.ok(Math.abs(h.layout.groups[0].size / h.layout.groups[2].size - .4) < 1e-9, 'preserve current content-side proportions');
-  assert.deepEqual(h.groups.map(g => g.tabs), before);
-  assert.equal(h.layout.groups.length, 3);
-  assert.equal(h.layout.orientation, 0);
-  assert.ok(h.calls.every(([id]) => id !== 'moveActiveEditor'));
+test('undismissed failure notification never blocks the next Centre action',async()=>{
+ const h=host();h.onWarning(()=>new Promise(()=>{}));h.layout.orientation=2;
+ await h.callbacks.get('bays.centreEditors')();
+ h.layout={orientation:0,groups:[{size:500},{size:400},{size:900}]};
+ assert.equal(await Promise.race([h.callbacks.get('bays.centreEditors')().then(()=>true),new Promise(r=>setTimeout(()=>r(false),100))]),true);
+ assert.equal(h.layout.groups[1].size,400);
 });
-
-test('concurrent tab/group edits and manual resizes abort size-only restore rather than applying a stale workspace grid', async () => {
-  for (const change of ['tab', 'group', 'resize']) {
-    const h = host();
-    await h.callbacks.get('bays.rememberEditorsWidth')();
-    h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .3 }, { size: .5 }] };
-    h.onGet(() => {
-      if (change === 'tab') { h.tab(h.groups[2], { type: 'new-content' }); }
-      if (change === 'group') { h.groups.reverse(); h.groups[0].viewColumn = 1; }
-      if (change === 'resize') { queueMicrotask(() => { h.layout.groups[0].size = .23; }); }
-    });
-    await h.callbacks.get('bays.restoreEditorsWidth')();
-    assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 0, change);
-  }
-});
-
-test('nested grids, missing panels, moved columns, floating/mismatched group counts and no content split never rebuild the layout', async () => {
-  for (const change of ['nested', 'missing', 'column', 'floating', 'alone']) {
-    const h = host();
-    await h.callbacks.get('bays.rememberEditorsWidth')();
-    h.layout.groups[1].size = .3;
-    if (change === 'nested') { h.layout.groups[0] = { groups: [{ size: .1 }, { size: .2 }], size: .3 }; }
-    if (change === 'missing') { h.groups[1].tabs = []; }
-    if (change === 'column') { h.groups[1].viewColumn = 3; }
-    if (change === 'floating') { h.groups.pop(); }
-    if (change === 'alone') { h.groups.splice(0, 1); h.groups.pop(); }
-    await h.callbacks.get('bays.restoreEditorsWidth')();
-    assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, 0, change);
-  }
-});
-
-test('width memory never replays a stale width after a new explicit Remember action', async () => {
-  const h = host();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout = { orientation: 0, groups: [{ size: .35 }, { size: .2 }, { size: .45 }] };
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.layout = { orientation: 0, groups: [{ size: .2 }, { size: .4 }, { size: .4 }] };
-  await h.focus(h.groups[2]);
-  assert.ok(Math.abs(h.layout.groups[1].size - .2) < 1e-9);
-  assert.ok(h.statuses[0].tooltip.includes('20.0%'), 'saved width must be visible in running-version diagnostics');
-});
-
-test('repeated same-active-group layout echoes cannot create a native minimum-width resize loop', async () => {
-  const h = host();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  await h.focus(h.groups[0]);
-  h.layout.groups[1].size = .3;
-  await h.focus(h.groups[1]);
-  const writes = h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length;
-  for (let i = 0; i < 5; i++) {
-    h.layout.groups[1].size = .3; // native constraint/echo restores a different actual size
-    await h.focus(h.groups[1]); // changed notification, not a new active-group transition
-  }
-  assert.equal(h.calls.filter(([id]) => id === 'vscode.setEditorLayout').length, writes);
-});
-
-test('background output/tab changes never trigger focus-affecting layout writes even with remembered sizing', async () => {
-  const h = host();
-  await h.callbacks.get('bays.rememberEditorsWidth')();
-  h.activate(h.groups[2], h.terminal);
-  h.layout.groups[1].size = .3;
-  const before = h.calls.length;
-  h.tab(h.groups[0], { type: 'passive-output' });
-  await h.event();
-  assert.equal(h.calls.length, before, 'only explicit Restore or group-focus events may resize');
-});
-
-test('persisted width does not mutate a restoring window until an explicit Restore or Remember action arms focus sizing', async () => {
-  const h = host({ share: .15, column: 2, count: 3 });
-  h.layout.groups[1].size = .3;
-  await h.focus(h.groups[0]);
-  assert.equal(h.calls.length, 0, 'saved memory alone is not consent to replay commands during activation/restore');
-  await h.callbacks.get('bays.restoreEditorsWidth')();
-  assert.ok(h.calls.some(([id]) => id === 'vscode.setEditorLayout'));
-  h.layout.groups[1].size = .3;
-  await h.focus(h.groups[1]);
-  assert.ok(Math.abs(h.layout.groups[1].size / h.layout.groups.reduce((s, g) => s + g.size, 0) - .15) < 1e-9);
-});
-
-test('passive attach/activation/disposal never moves, resizes, closes or reloads; diagnostics identify running bytes', () => {
-  const h = host();
-  h.groups[1].tabs.push(h.dirty);
-  for (const subscription of h.context.subscriptions) { subscription.dispose(); }
-  assert.equal(h.calls.length, 0);
-  assert.match(h.statuses[0].text, /test-running-version/);
-  assert.equal(h.statuses[0].command, 'bays.repairEditorsColumn');
-});
-
-test('extension wires the column controller and contributes discoverable repair/width actions without global config writes', () => {
-  const source = fs.readFileSync(path.join(root, 'src/extension.ts'), 'utf8');
-  assert.match(source, /registerEditorsColumn\(context, \(\) => editorsPanel\)/);
-  assert.match(source, /columnController\.refresh\(\)/, 'panel attach/dispose must refresh diagnostics without native side effects');
-  const manifest = JSON.parse(fs.readFileSync(path.join(process.env.BAYS_EXTENSION_PATH || root, 'package.json'), 'utf8'));
-  for (const suffix of ['repairEditorsColumn', 'rememberEditorsWidth', 'restoreEditorsWidth']) {
-    assert.ok(manifest.contributes.commands.some(c => c.command === `bays.${suffix}`), suffix);
-  }
-  assert.ok(manifest.contributes.viewsWelcome.some(v => v.view === 'bays.editorsLauncher' && /repairEditorsColumn/.test(v.contents)));
-  const adapter = fs.readFileSync(path.join(root, 'src/platform/editorsColumn.ts'), 'utf8');
-  assert.doesNotMatch(adapter, /getConfiguration[^\n]*\.update\(|child_process|tabGroups\.close/);
-  assert.equal(manifest.contributes.configuration.properties['bays.autoRememberEditorsWidth'].default, true);
-  assert.match(adapter, /clearInterval\(observer\)/, 'automatic observer must be disposed');
+test('passive attach and disposal never focus, move, resize, close or reload',()=>{
+ const h=host();h.controller.refresh();h.context.subscriptions.forEach(d=>d.dispose());assert.equal(h.calls.length,0);
 });

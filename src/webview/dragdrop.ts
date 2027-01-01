@@ -65,6 +65,54 @@ let highlightedGroupId: string | null = null;  // grupo con resaltado de destino
 let lockedSource       = false; // el grupo de origen está bloqueado (no sale nada de él)
 
 export function initDragDrop(): void {
+  let section: HTMLElement | null = null;
+  let suppressClick = false;
+  const clearSection = (): void => {
+    document.querySelectorAll<HTMLElement>('.group-header').forEach(header => { header.style.outline = ''; });
+    if (!section) { return; }
+    section.style.opacity = '';
+    section = null;
+    setTimeout(() => { suppressClick = false; }, 0);
+    isDragging = false;
+    dragEndListeners.forEach(listener => listener());
+  };
+  document.addEventListener('dragstart', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    const header = target?.closest<HTMLElement>('.group-header[data-visual="true"]');
+    if (!header || target?.closest('button') || isDragging) { event.preventDefault(); return; }
+    section = header;
+    isDragging = true;
+    suppressClick = true;
+    header.style.opacity = '.5';
+    event.dataTransfer?.setData('text/plain', header.dataset.groupid ?? '');
+    if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; }
+  });
+  document.addEventListener('dragover', event => {
+    if (!section) { return; }
+    const header = event.target instanceof Element ? event.target.closest<HTMLElement>('.group-header[data-visual="true"]') : null;
+    if (!header || header === section) { return; }
+    event.preventDefault();
+    document.querySelectorAll<HTMLElement>('.group-header').forEach(item => { item.style.outline = ''; });
+    header.style.outline = '1px solid var(--vscode-focusBorder)';
+    if (event.dataTransfer) { event.dataTransfer.dropEffect = 'move'; }
+  });
+  document.addEventListener('drop', event => {
+    if (!section) { return; }
+    event.preventDefault();
+    const header = event.target instanceof Element ? event.target.closest<HTMLElement>('.group-header[data-visual="true"]') : null;
+    if (header && header !== section) {
+      const rect = header.getBoundingClientRect();
+      vscode.postMessage({ type: 'moveVisualGroup', groupId: Number(section.dataset.groupid),
+        targetGroupId: Number(header.dataset.groupid), position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after' });
+    }
+    clearSection();
+  });
+  document.addEventListener('dragend', clearSection);
+  document.addEventListener('click', event => {
+    if (!suppressClick) { return; }
+    suppressClick = false;
+    if (event.target instanceof Element && event.target.closest('.group-header')) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
   // --- Mousedown: preparar un posible drag ---
   document.addEventListener('mousedown', e => {
     if (e.button !== 0) { return; }
@@ -90,7 +138,7 @@ export function initDragDrop(): void {
     // only animate and snap back — and a pinned one.
     if (block.dataset.unmovable === 'true') { return; }
 
-    if (block.dataset.pinned === 'true') { return; }
+    if (block.dataset.pinned === 'true' && Number(block.dataset.groupid) >= 0) { return; }
 
     sourceEl    = block;
     startMouseY = e.clientY;
@@ -202,11 +250,11 @@ function beginDrag(): void {
   targetGroupId = tabGroupId ?? null;
 
   const srcHeader = document.querySelector<HTMLElement>('.group-header[data-groupid="' + tabGroupId + '"]');
-  lockedSource    = !!srcHeader && srcHeader.dataset.locked === 'true';
+  lockedSource    = !!srcHeader && srcHeader.dataset.visual !== 'true' && srcHeader.dataset.locked === 'true';
 
   // Todos los bloques arrastrables del mismo grupo (excluir pinned)
   const allBlocks      = Array.from(document.querySelectorAll<HTMLElement>('.bay-block[data-groupid="' + tabGroupId + '"]'));
-  const draggable      = allBlocks.filter(b => b.dataset.pinned !== 'true');
+  const draggable      = allBlocks.filter(b => b.dataset.pinned !== 'true' || Number(b.dataset.groupid) < 0);
   sourceIndex          = draggable.indexOf(sourceEl);
   currentInsertIndex   = sourceIndex;
   siblings             = draggable.filter(b => b !== sourceEl);

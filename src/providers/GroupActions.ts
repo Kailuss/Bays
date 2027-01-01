@@ -93,6 +93,11 @@ export class GroupActions {
     return true;
   }
 
+  usesNativeProtection(group: BayGroup): boolean {
+    return vscode.workspace.getConfiguration('bays').get<boolean>('nativeGroupProtection', false)
+      || !!(group.isLocked && group.nativeGroup && this.protection?.hasLease(group.nativeGroup));
+  }
+
   async toggleLock(group: BayGroup): Promise<boolean> {
     if (this.locking) { return false; }
     this.locking = true;
@@ -103,11 +108,9 @@ export class GroupActions {
         || !vscode.window.tabGroups.all.includes(group.nativeGroup))) {
         throw new Error('Group identity expired; refresh Editors and retry.');
       }
-      const nativeProtection = vscode.workspace.getConfiguration('bays').get<boolean>('nativeGroupProtection', false);
       // Keep the existing Bays-only lock by default, including older hosts.
       // A durable lease still needs explicit Unlock after opting out.
-      const recovering = group.isLocked && group.nativeGroup && this.protection?.hasLease(group.nativeGroup);
-      if (!nativeProtection && !recovering) {
+      if (!this.usesNativeProtection(group)) {
         await this.customization.setLocked(group.id, !group.isLocked);
         return true;
       }

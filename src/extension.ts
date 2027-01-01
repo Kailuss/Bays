@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { BaysWebviewProvider     } from './providers/BaysWebviewProvider';
 import { GroupActions            } from './providers/GroupActions';
 import { SavedGroupService } from './services/ui/SavedGroupService';
+import { VisualGroupService } from './services/ui/VisualGroupService';
 import { NativeTabProtection } from './platform/nativeTabProtection';
 import { BayStateService         } from './services/core/BayStateService';
 import { BaySyncService          } from './services/core/BaySyncService';
@@ -58,11 +59,12 @@ export async function activate(context: vscode.ExtensionContext) {
     const groupActions       = new GroupActions(groupCustomization, new NativeTabProtection(context));
     registerNativeGroups(context, (column, label) => groupCustomization.setLabel(column, label),
       () => stateService.refreshGroupCustomizations());
+    const visualGroups = new VisualGroupService(context, () => stateService.notifyChange());
+    context.subscriptions.push(vscode.commands.registerCommand('bays.createNativeGroup', () => visualGroups.create()));
     const savedGroups = new SavedGroupService(context, groupCustomization, () => stateService.refreshGroupCustomizations());
     context.subscriptions.push(
       vscode.commands.registerCommand('bays.saveNamedGroup', (groupId?: number) => savedGroups.save(groupId)),
       vscode.commands.registerCommand('bays.loadNamedGroup', () => savedGroups.load()),
-      vscode.commands.registerCommand('bays.manageSavedGroups', () => savedGroups.manage()),
     );
 
     // Lo que la vista conmuta desde un control propio se guarda POR PROYECTO en
@@ -109,6 +111,7 @@ export async function activate(context: vscode.ExtensionContext) {
       productIcons,
       atriaService,
       isPanel,
+      visualGroups,
     );
     const provider = createProvider();
     const panelProvider = createProvider(true);
@@ -119,7 +122,9 @@ export async function activate(context: vscode.ExtensionContext) {
     const attachPanel = (panel: vscode.WebviewPanel) => {
       editorsPanel = panel;
       columnController.refresh();
-      panelProvider.attachWebview(panel);
+      panelProvider.attachWebview(panel, () => {
+        if (editorsPanel === panel) { void columnController.observeGeometry(); }
+      });
       panel.onDidDispose(() => {
         if (editorsPanel === panel) { panelProvider.detachWebview(); editorsPanel = undefined; columnController.refresh(); }
       });
@@ -134,9 +139,11 @@ export async function activate(context: vscode.ExtensionContext) {
         await columnController.revealPanel();
         return editorsPanel;
       }
-      return attachPanel(vscode.window.createWebviewPanel('bays.editorsPanel', 'Editors',
+      const panel = attachPanel(vscode.window.createWebviewPanel('bays.editorsPanel', 'Editors',
         { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
         { enableScripts: true, retainContextWhenHidden: true }));
+      await columnController.initializeNewColumn();
+      return panel;
     }));
 
     // An Activity Bar item is a view container, not a command button. Opening
@@ -280,7 +287,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     Logger.log('Editor Bays activated successfully');
     if (process.env.BAYS_LOCAL_TEST === '1') {
-      return { rows: () => panelProvider.snapshotRows(), stateService, dragDropService, provider: panelProvider, sidebarProvider: provider, savedGroups, columnController, claudeConversation };
+      return { rows: () => panelProvider.snapshotRows(), stateService, dragDropService, provider: panelProvider, sidebarProvider: provider, visualGroups, savedGroups, columnController, claudeConversation };
     }
     return undefined;
   } catch (error) {

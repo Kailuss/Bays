@@ -117,8 +117,7 @@ export class BayContextMenu {
 
     items.push({ type: 'separator' },
       { id: 'saveNamedGroup', label: 'Save Named Group…' },
-      { id: 'loadNamedGroup', label: 'Load Saved Group…' },
-      { id: 'manageSavedGroups', label: 'Manage Saved Groups…' });
+      { id: 'loadNamedGroup', label: 'Load Saved Group…' });
     return items;
   }
 
@@ -135,7 +134,6 @@ export class BayContextMenu {
     switch (actionId) {
       case 'saveNamedGroup': await vscode.commands.executeCommand('bays.saveNamedGroup', bay.state.groupId); break;
       case 'loadNamedGroup': await vscode.commands.executeCommand('bays.loadNamedGroup'); break;
-      case 'manageSavedGroups': await vscode.commands.executeCommand('bays.manageSavedGroups'); break;
       case 'close'                : await (this.stateService.getHierarchyService()?.closeBayWithVariants(bay) ?? bay.close()); break;
       case 'closeOthers'          : await bay.closeOthers();           break;
       case 'closeBelow'           : await bay.closeBelow(this.stateService.baysBelow(bay)); break;

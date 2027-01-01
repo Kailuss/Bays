@@ -6,35 +6,78 @@ The movable view is additional: run **Editors: Open Movable Editors** or select
 when it is already selected, its **Open Movable Editors** link can reopen a closed panel.
 The sidebar and the editor-area panel have independent webviews and can coexist.
 
+## List groups and physical panes
+
+The movable panel has independent Workspace, Claude and Hermes list sections.
+**Create Native Editor Group…** adds a visual divider only; **Create Editor Group…**
+creates an actual empty VS Code split. The original sidebar still mirrors native panes.
+Drag a row onto a list heading or use **Move to list group (no pane move)** to
+classify it without moving/activating/reopening its native tab. Native row order
+is retained within each category. List headers rename, recolour, collapse and lock incoming membership;
+native pane controls remain in the row menu and command palette. Drag section
+headings above/below one another to persist their display order without moving
+physical panes. Right-click a heading, background or row for **New Terminal** /
+**New File**; these open in a content pane, not the dedicated list. Bulk pane actions
+are explicitly labelled as native, not as actions on a logical list section.
+
+Claude chats classify automatically; ordinary terminals start in Workspace.
+This public contribution does not inspect Hermes metadata: assign opaque session
+rows explicitly. List names/colours and file assignments survive reload. Manual
+opaque assignments use live tab identities only and must be reselected after reload;
+duplicate file URIs share their file assignment. Existing physical panes are not
+merged or moved automatically.
+
+Each visual header always shows **Lock incoming files** / **Unlock incoming files**.
+Lock freezes current membership; new rows remain visible in an unlocked section,
+or **New files (overflow)** when all sections are locked. Unlock permits automatic
+classification and manual assignments again. Locked destinations are disabled in
+the assignment menu; rows may still be moved out. Lock state and admitted file URIs
+survive reload; opaque membership uses live tab identity only and is classified
+again after reload. Visual locks never move, focus, pin, keep or resize native tabs.
+The separate **Native pane controls** row submenu exposes stateful native-pane
+Lock/Unlock. Its scope says **Bays controls only** by default, or **routing + close
+protection** with native protection enabled (and when unlocking a retained owned
+lease). Native routing redirects ordinary opens; explicit targets/drops may bypass it.
+
 ## Dedicated column and sizing
 
-Place the panel in a horizontal editor row. **Repair Editors Column** explicitly
-locks its native group and moves foreign live tabs to a content group without
-closing/reopening them. Ordinary opens avoid the panel-only group's auto-lock.
-An active explicitly targeted open is relocated after Repair. A background targeted
-open does not steal focus: it is cleaned up on the next deliberate column focus,
-or by Repair. Manual drops/other extensions are not universally intercepted.
+Resize Editors with the normal VS Code sash. Rendered resize notifications retain
+an in-memory geometry snapshot, without polling or changing ordinary manual sizing.
+When a known content pane disappears, one guarded correction preserves Editors'
+last observed pixel width and gives freed space to surviving content panes.
+It refuses changed containers, replaced groups and ambiguous grids. Old saved
+width/bookmark and named-group data remains untouched; width records are not replayed.
 
-Resize the column normally. With `bays.autoRememberEditorsWidth` enabled (default),
-settled widths and side proportions become latest intent and can resume after
-reload in the same horizontal topology. Focus transitions are not manual resizes.
-**Remember Editors Width** saves a separate explicit bookmark; **Restore Editors
-Width** uses it even after automatic captures or Centre. Topology changes suspend
-sizing; Remember again in the desired layout, and Repair again if the column's
-native group was replaced. Disable automatic sizing and reload if manual-only
-Remember/Restore is preferred. A resize immediately before another action may
-not have settled; use Remember for an explicit capture.
+Only creating a new dedicated panel requests an initial width of up to240px.
+Opening an existing or serialized panel does not reset its width.
+**Centre Editors** moves the original pane to the middle and balances the sides,
+keeping its pre-focus width. It can normalize single/two-group and nested grids;
+when a valid flat width is unavailable it uses up to240px. Surplus content panes
+merge through native layout operations, never by closing/recreating sessions.
 
-**Centre Editors** requires exactly three horizontal groups in one window. It
-moves the existing Editors group to the middle, balances side space in the editor
-region and requests at most 220 pixels, bounded by pre-focus measured/armed width.
-It does not deliberately widen a smaller pane or replace the explicit bookmark.
-Native minimum sizes can clamp the request. Wide bookmarks may not fit with a
-sidebar open. Hidden reveals/container relayout can briefly resize before guarded
-correction; this is not an absolute width lock. Nested grids, floating windows,
-concurrent edits and changed identities are refused rather than rebuilt.
+A second one-shot guard handles the observed220px focus expansion when native
+activation collapses every neighbour to220px. It restores previous geometry only
+with matching live identities, unchanged total size and stable layout reads;
+newer observed manual widths are not replayed. These guards correct native
+resizing after it occurs, not a host-level veto or a guarantee against a transient
+frame. Native minimum sizes still apply. No host patch or continuous sizing loop
+is used; nested grids and a single remaining native pane are not sizing promises.
 
-**Create Native Editor Group…** names a genuine empty far-right split. No placeholder
+The toolbar has four24px icon buttons with tooltips and keyboard-accessible names:
+**Centre Editors**, **Reload Window**, **Create Native Editor Group…** (a list-only
+visual divider), and **Create Editor Group…** (a physical VS Code pane).
+Reload always asks for confirmation. Remember/Restore Width, Repair Column and
+Manage Saved Groups commands and links have been removed. Save/Load Named Group
+remain available; existing snapshots have not been deleted.
+
+The dedicated column automatically relocates active incoming tabs to content.
+Background targets do not steal focus; any foreign live tabs are separated on the
+next deliberate Editors focus in an unambiguous horizontal row. Dirty buffers,
+terminals and opaque tabs move live, never close/reopen. Native auto-lock routes
+ordinary opens away; explicit native targets/drops can bypass it temporarily.
+
+
+**Create Editor Group…** names a genuine empty far-right split. No placeholder
 file or terminal keeps it alive. Names/colours/locks follow live group identities;
 after reload their last columns are used, not an unsupported durable native ID.
 
@@ -51,21 +94,13 @@ previewing it; terminal/opaque rows have no bogus filesystem path. This replaces
 the old file-specific hover action, not its context-menu equivalents. Set
 `bays.showFilePath` off for filename-only rows (workspace view overrides still apply).
 
-**Save Named Group…**, **Load Saved Group…** and **Manage Saved Groups…** are
-available as commands and row-menu actions. Snapshots are workspace-local validated
-file URIs in native order, not unsaved contents, terminals, chats or processes.
-Load explicitly appends a fresh native split at the far right of one horizontal
-editor row (at most eight groups), preserving occupied adjacent groups and their
-names. It validates the new public group identity before each open and naming;
-ambiguous creation or a replaced destination is refused without closing anything.
-Unavailable/skipped items are reported. An empty or partially loaded new split
-can remain after unavailable files or a refused operation; no placeholder keeps it
-alive and no unrelated tabs are cleaned up. Manage uses
-stable snapshot IDs even for duplicate labels. Rename changes the snapshot label,
-not the group name restored on load. Update chooses a live source and confirms
-replacement; Delete confirms removal of saved metadata only. Limits: 100 snapshots,
-500 source items and 60-character labels. Save captures the group at name-prompt
-completion; Update additionally refuses source/list changes across its prompts.
+**Save Named Group…** (labelled **Save Native Pane Tabs…** in panel row menus) and
+**Load Saved Group…** remain available.
+Snapshots retain validated local file URIs and native order, not dirty contents,
+terminals, chats or processes. Load appends a new far-right native split without
+replacing occupied neighbors. Unavailable/unsupported items are reported; no
+placeholder keeps an empty split alive. Limits:100 snapshots,500 source items.
+The removed management UI does not delete existing snapshots.
 
 ## Locks and reload
 
@@ -86,7 +121,7 @@ arm the new protection. A preview made sticky stays kept after Unlock; stable AP
 do not restore preview mode. Other extensions, window closure and every native
 bulk operation are not universally vetoed. Keep recovery metadata until unlocking.
 
-The visible **Reload** text button beside **Centre Editors** remains keyboard-accessible
+The compact **Reload Window** icon button beside **Centre Editors** remains keyboard-accessible
 in a narrow panel. The additional **Reload Window** Activity Bar item is passive on
 selection. Both explicit buttons ask for confirmation before dispatching the native reload command;
 running extensions/terminals can still be interrupted. No live window is reloaded
@@ -101,12 +136,18 @@ The existing Claude integration is retained. Renames follow the current native
 tab label even when transcript titles lag. Only a genuinely truncated label is
 expanded; an exact short name never borrows another session's longer title.
 
-Native fixtures target VS Code 1.151.0 on macOS arm64, with disposable normal
-profiles. The current build passes 14 native suites, including live label renames, occupied-neighbor
+Native fixtures use disposable normal profiles on macOS arm64. The prior
+contribution baseline passed 14 suites on VS Code 1.151.0, including live label renames, occupied-neighbor
 saved loads, real multi-selected tab moves, and sticky restoration after a real
 reload followed by group movement and opt-out. Windows, Linux, VS Code 1.85 and
 other older engine versions have not been accepted.
-The original engine declaration is retained, not re-certified.
+The native-sizing rewrite removes the previous restore-loop contract. Earlier
+width-controller receipts do not validate this runtime. Current native fixtures
+cover manual sash sizing, focus220/240/320/400px, closure within a pane and closure
+of its last tab, compact controls, actual visual locks/reload and separate native
+routing locks. Their exact runtime input and receipt must be recorded separately.
+The original engine declaration is retained, not re-certified. Other host minimum
+constraints and the initial native resize before correction remain limitations.
 Unavailable native commands are reported/refused, not proof of compatibility.
 Some fixtures explicitly disable native double-click group expansion in their
 own profile; Bays never changes the user's expansion setting.
@@ -124,14 +165,15 @@ Native fixtures require an existing VS Code executable and a writable temporary
 root. Set `BAYS_CODE_PATH` to the executable and `BAYS_TEST_TMPDIR` to that root;
 then run `BAYS_TEST_FILE=upstream-sidebar.cjs BAYS_ORIGINAL_MANIFEST=1 npm run test:native`
 for unmodified-production-manifest activation and simultaneous sidebar/panel checks.
-Unset `BAYS_ORIGINAL_MANIFEST` for controller-aware native fixtures, such as
-`BAYS_TEST_FILE=centre-compact.cjs npm run test:native`, `sidebar-width.cjs`,
-`reload-native.cjs`, `reload-pane.cjs`, `native-order.cjs`, `copy-path.cjs`, `named-groups.cjs`,
-`full-native.cjs`, `native-close.cjs`, `advanced-groups.cjs`, `width-workflow.cjs`
-`review-regressions.cjs` and `session-rename.cjs`. These exercise occupied-neighbor
-loading, native tab multiselection, reload → group move → opt-out Unlock and
-repeated title changes. The rename test uses Claude-like fixture webviews with
-controlled transcript candidates, not the actual Claude extension or user sessions.
+Unset `BAYS_ORIGINAL_MANIFEST` for current controller-aware fixtures, including
+`BAYS_TEST_FILE=native-minimum-focus.cjs npm run test:native`,
+`native-sizing-last-close.cjs`, `native-sizing.cjs`, `centre-anywhere.cjs`,
+`visual-groups.cjs`, `visual-reload.cjs`, `visual-lock.cjs` and `native-pane-menu.cjs`.
+The minimum-focus suite also runs sash, closure, toolbar and dirty/terminal
+preservation assertions. Visual-group fixtures cover real row/header drags,
+file/terminal creation and native-pane separation. Older fixtures calling removed
+Remember/Restore/Repair commands describe the prior controller, not current gates.
+Claude-like fixture webviews are not actual Claude extension interoperability.
 Run serially: port 9537 is reserved on loopback and an occupied port fails safely.
 `BAYS_EXTENSION_PATH` selects the declared build input; `BAYS_NATIVE_TIMEOUT_MS`
 sets a bounded run timeout. Production runtime is copied unchanged under the

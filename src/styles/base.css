@@ -127,26 +127,23 @@ body.no-motion {
 /* Explicit column controls stay usable in a narrow, manually sized panel. */
 nav[aria-label="Editors column actions"] {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
-  padding: 6px;
+  padding: 4px;
 }
 nav[aria-label="Editors column actions"] button {
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: 4px 6px;
-  font: inherit;
-  color: var(--vscode-button-secondaryForeground);
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-button-border, transparent);
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 3px;
   cursor: pointer;
-}
-nav[aria-label="Editors column actions"] #reload-window {
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 nav[aria-label="Editors column actions"] button:hover {
   background: var(--vscode-button-secondaryHoverBackground);

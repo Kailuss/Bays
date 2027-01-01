@@ -53,6 +53,14 @@ function host(nativeProtection = true) {
     set name(v) { name = v; }, set mode(v) { mode = v; }, set onCommand(v) { onCommand = v; }, set onPrompt(v) { onPrompt = v; },
   };
 }
+test('native pane menu scope distinguishes opt-in, Bays-only and retained recovery ownership',()=>{
+  const enabled=host(true),disabled=host(false),group={isLocked:false,nativeGroup:disabled.groups[0]};
+  assert.equal(enabled.actions.usesNativeProtection(group),true);
+  assert.equal(disabled.actions.usesNativeProtection(group),false);
+  disabled.actions.protection={hasLease:()=>true};group.isLocked=true;
+  assert.equal(disabled.actions.usesNativeProtection(group),true);
+});
+
 test('explicit Unlock recovers an owned lease even after native protection is opted out', async () => {
   const h = host(false), nativeGroup = h.groups[0], calls = [];
   h.actions.protection = { hasLease(g) { assert.equal(g, nativeGroup); return true; }, async set(g, value) { calls.push([g, value]); } };
@@ -137,22 +145,22 @@ test('Create cancellation, invalid name and topology/source races have no native
     if (mode === 'long') h.name = 'x'.repeat(61);
     if (mode === 'nested') h.mode = 'nested';
     if (mode === 'prompt-race') h.onPrompt = () => h.groups.push({ viewColumn: 4, tabs: [] });
-    await h.commands.get('bays.createNativeGroup')();
+    await h.commands.get('bays.createEditorGroup')();
     assert.equal(h.calls.filter(id => id === 'workbench.action.newGroupRight').length, 0, mode);
     assert.equal(h.labels.length, 0, mode);
   }
 });
 test('missing native empty group is reported, never held open with fake tabs or guessed renaming', async () => {
   const h = host(); h.mode = 'nocreate';
-  await h.commands.get('bays.createNativeGroup')();
+  await h.commands.get('bays.createEditorGroup')();
   assert.equal(h.labels.length, 0); assert.equal(h.notices.length, 1);
     assert.ok(h.calls.every(id => id === 'vscode.getEditorLayout' || id === 'workbench.action.newGroupRight' || id === 'workbench.action.focusThirdEditorGroup'));
 });
 
-test('Create Native Editor Group prompts then creates one empty named split preserving source tabs and dirty contents', async () => {
+test('Create Editor Group prompts then creates one empty named split preserving source tabs and dirty contents', async () => {
   const h = host(), before = h.groups.map(g => [g, [...g.tabs]]);
   assert.equal(h.calls.length, 0, 'no passive native operations');
-  await h.commands.get('bays.createNativeGroup')();
+  await h.commands.get('bays.createEditorGroup')();
   assert.equal(h.groups.length, 4);
   assert.equal(h.active.tabs.length, 0, 'no fake file/terminal to hold group');
   assert.deepEqual(h.labels, [[4, 'Research']]);

@@ -13,6 +13,20 @@ function load(relative, globals = {}, vscode = {}) {
   vm.runInNewContext(code, { module, exports: module.exports, require(id) { return id === 'vscode' ? vscode : require(id); }, ...globals });
   return module.exports;
 }
+test('panel geometry reports coalesce resize frames and never invoke editor actions', () => {
+ const messages=[], frames=[], listeners=new Map();
+ const controls=load('src/webview/columnActions.ts', {
+  document:{querySelector(){return {};},getElementById(){return undefined;}},
+  window:{addEventListener(name,fn){listeners.set(name,fn);}},
+  requestAnimationFrame(fn){frames.push(fn);},
+  acquireVsCodeApi(){return {postMessage(m){messages.push(m);}};},
+ });
+ controls.initColumnActions();assert.equal(messages.length,0);assert.equal(frames.length,1);
+ frames.shift()();assert.equal(messages[0].type,'editorsGeometry');
+ listeners.get('resize')();listeners.get('resize')();assert.equal(frames.length,1);
+ frames.shift()();assert.deepEqual(messages.map(m=>m.type),['editorsGeometry','editorsGeometry']);
+});
+
 test('existing workspace customization service persists a created name across reconstruction and captures native identity', async () => {
   const store = new Map();
   const context = { workspaceState: { get(key, fallback) { return store.has(key) ? structuredClone(store.get(key)) : fallback; }, async update(key, value) { store.set(key, JSON.parse(JSON.stringify(value))); } } };
@@ -41,7 +55,7 @@ test('activation wires native creation through existing persistent naming and na
 
 test('Editors toolbar exposes explicit Centre/Create Native buttons and real click handlers post only allowlisted actions', () => {
   const shell = fs.readFileSync(path.join(root, 'src/providers/BaysHtmlBuilder.ts'), 'utf8');
-  assert.match(fs.readFileSync(path.join(root, 'src/styles/base.css'), 'utf8'), /nav\[aria-label="Editors column actions"\][\s\S]*?flex-wrap:\s*wrap/, 'column controls must wrap rather than impose a wider minimum');
+  assert.match(fs.readFileSync(path.join(root, 'src/styles/base.css'), 'utf8'), /nav\[aria-label="Editors column actions"\][\s\S]*?flex-wrap:\s*nowrap/, 'compact icon controls remain on one line');
   const messages = [], buttons = new Map();
   for (const [id, label, type] of [['centre-editors', 'Centre Editors', 'centreEditors'], ['create-native-group', 'Create Native Editor Group…', 'createNativeGroup']]) {
     assert.ok(shell.includes(`id="${id}"`), label + ' shell button missing');
@@ -49,7 +63,7 @@ test('Editors toolbar exposes explicit Centre/Create Native buttons and real cli
     buttons.set(id, button);
   }
   const api = { postMessage(message) { messages.push(message); } };
-  const controls = load('src/webview/columnActions.ts', { document: { getElementById(id) { return buttons.get(id); } }, acquireVsCodeApi() { return api; } });
+  const controls = load('src/webview/columnActions.ts', { document: { querySelector() { return null; }, getElementById(id) { return buttons.get(id); } }, acquireVsCodeApi() { return api; } });
   controls.initColumnActions();
   assert.equal(messages.length, 0, 'passive toolbar setup is not consent');
   buttons.get('centre-editors').click(); buttons.get('create-native-group').click();
@@ -59,14 +73,14 @@ test('Editors toolbar exposes explicit Centre/Create Native buttons and real cli
   const provider = fs.readFileSync(path.join(root, 'src/providers/BaysWebviewProvider.ts'), 'utf8');
   for (const suffix of ['centreEditors', 'createNativeGroup']) assert.match(provider, new RegExp(`${suffix}\\s*:\\s*async.*executeCommand\\('bays\\.${suffix}'\\)`));
 });
-test('Editors pane has an accessible text Reload button posting only the fixed confirmed reload action', () => {
+test('Editors pane has an accessible icon Reload button posting only the fixed confirmed reload action', () => {
   const shell = fs.readFileSync(path.join(root, 'src/providers/BaysHtmlBuilder.ts'), 'utf8');
-  assert.match(shell, /<nav aria-label="Editors column actions">[\s\S]*<button type="button" id="reload-window" aria-label="Reload Window" title="[^"]*confirmation[^"]*">Reload<\/button>[\s\S]*<\/nav>/);
+  assert.match(shell, /<nav aria-label="Editors column actions">[\s\S]*<button type="button" id="reload-window" aria-label="Reload Window" title="[^"]*confirmation[^"]*"><span[^>]*aria-hidden="true"[^>]*><\/span><\/button>[\s\S]*<\/nav>/);
   const messages = [];
   let click;
   const button = { addEventListener(event, fn) { assert.equal(event, 'click'); click = fn; } };
   const controls = load('src/webview/columnActions.ts', {
-    document: { getElementById(id) { return id === 'reload-window' ? button : undefined; } },
+    document: { querySelector() { return null; }, getElementById(id) { return id === 'reload-window' ? button : undefined; } },
     acquireVsCodeApi() { return { postMessage(message) { messages.push(message); } }; },
   });
   controls.initColumnActions();
@@ -79,10 +93,10 @@ test('Editors pane has an accessible text Reload button posting only the fixed c
   assert.match(fs.readFileSync(path.join(root, 'src/shared/protocol.ts'), 'utf8'), /\{ type: 'reloadWindow' \}/);
 });
 
-test('Reload text keeps its own single-line narrow-width affordance while remaining toolbar controls wrap', () => {
+test('compact controls have fixed24px dimensions and visible keyboard focus', () => {
   const css = fs.readFileSync(path.join(root, 'src/styles/base.css'), 'utf8');
-  assert.match(css, /#reload-window\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/);
-  assert.match(css, /nav\[aria-label="Editors column actions"\]\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(css, /nav\[aria-label="Editors column actions"\] button\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/);
+  assert.match(css, /nav\[aria-label="Editors column actions"\]\s*\{[^}]*flex-wrap:\s*nowrap;/);
   assert.match(css, /button:focus-visible\s*\{[^}]*outline:/);
 });
 

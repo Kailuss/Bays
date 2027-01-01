@@ -89,9 +89,10 @@ export class BaysHtmlBuilder {
 </head>
 <body data-enable-dragdrop="false">
   ${columnActions ? `<nav aria-label="Editors column actions">
-    <button type="button" id="centre-editors" title="Centre in the editor region and shrink to 220px; keep an already-smaller pane">Centre Editors</button>
-    <button type="button" id="reload-window" aria-label="Reload Window" title="Reload this VS Code window after confirmation; may interrupt unsaved edits and running tasks">Reload</button>
-    <button type="button" id="create-native-group" title="Name a new empty native editor split at the far right">Create Native Editor Group…</button>
+    <button type="button" id="centre-editors" aria-label="Centre Editors" title="Centre in the editor region without changing your chosen width"><span class="codicon codicon-${ICONS.column.centre}" aria-hidden="true"></span></button>
+    <button type="button" id="reload-window" aria-label="Reload Window" title="Reload this VS Code window after confirmation; may interrupt unsaved edits and running tasks"><span class="codicon codicon-${ICONS.column.reload}" aria-hidden="true"></span></button>
+    <button type="button" id="create-native-group" aria-label="Create Native Editor Group…" title="Add a visual divider inside Editors only; no window split"><span class="codicon codicon-${ICONS.column.createVisual}" aria-hidden="true"></span></button>
+    <button type="button" id="create-editor-group" aria-label="Create Editor Group…" title="Create an actual VS Code pane at the far right"><span class="codicon codicon-${ICONS.column.createPane}" aria-hidden="true"></span></button>
   </nav>` : ''}
   <div id="bays"></div>
   <script nonce="${nonce}">window.__l10n = ${bundle};</script>

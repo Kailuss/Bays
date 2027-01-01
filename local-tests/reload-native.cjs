@@ -29,6 +29,8 @@ exports.run=async()=>{
   const created=vscode.window.tabGroups.all.find(g=>!previous.includes(g));assert.ok(created);
   const right=vscode.Uri.file(path.join(root,'workspace','reload-right.txt'));fs.writeFileSync(right.fsPath,'right');
   await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(right),{viewColumn:created.viewColumn,preview:false});
+  const terminal=vscode.window.createTerminal({name:'Confirmed reload terminal fixture',location:{viewColumn:created.viewColumn}});
+  const terminalPid=await terminal.processId;assert.ok(terminalPid);
   assert.equal(panelGroup().viewColumn,2,'Editors remains in middle');
   await until(()=>vscode.window.tabGroups.all.length===3,'three native groups before reload');
   await command('bays.repairEditorsColumn');
@@ -48,7 +50,7 @@ exports.run=async()=>{
   assert.ok(doc.isDirty,'fixture must still be dirty before native reload');
   const settled=await rects(),settledTotal=settled.reduce((n,b)=>n+b.width,0);
   assert.ok(Math.abs(api.columnController.diagnostics().width.share-settled[1].width/settledTotal)<.001,'pre-reload latest intent must match actual pane geometry');
-  fs.writeFileSync(marker,JSON.stringify({version:ext.packageJSON.version,uri:uri.toString(),geometry:await rects(),text:doc.getText(),originalSticky,bookmarkGeometry,diagnostics:api.columnController.diagnostics()}));
+  fs.writeFileSync(marker,JSON.stringify({version:ext.packageJSON.version,uri:uri.toString(),geometry:await rects(),text:doc.getText(),originalSticky,terminalPid,bookmarkGeometry,diagnostics:api.columnController.diagnostics()}));
   const reloading=command('bays.reloadWindow');
   await page.getByRole('button',{name:'Reload Window',exact:true}).click();
   try { await reloading; }
@@ -66,6 +68,16 @@ exports.run=async()=>{
   assert.ok(await page.locator('.statusbar-item').filter({hasText:'exclusive'}).count(),'prior Repair consent resumed without Repair: '+JSON.stringify(diagnostics));
   const doc=await vscode.workspace.openTextDocument(vscode.Uri.parse(before.uri));
   assert.ok(doc.isDirty);assert.match(doc.getText(),/UNSAVED RELOAD SENTINEL/);
+  const restoredTerminals=await Promise.all(vscode.window.terminals.map(async terminal=>({name:terminal.name,pid:await terminal.processId})));
+  fs.writeFileSync(path.join(root,'terminal-reload-observation.json'),JSON.stringify({expectedPid:before.terminalPid,restoredTerminals},null,2));
+  let terminal;
+  await until(async()=>{
+   const candidates=await Promise.all(vscode.window.terminals.map(async item=>({terminal:item,pid:await item.processId})));
+   const matching=candidates.filter(item=>item.pid===before.terminalPid);
+   terminal=matching.length===1?matching[0].terminal:undefined;
+   return !!terminal;
+  },'existing fixture terminal process restored');
+  assert.equal(await terminal.processId,before.terminalPid,'confirmed reload keeps same terminal process, not a recreated shell');
   const protectedGroup=vscode.window.tabGroups.all.find(g=>g.tabs.some(t=>t.input.uri?.toString()===before.uri));
   const protectedTab=protectedGroup.tabs.find(t=>t.input.uri?.toString()===before.uri);
   assert.equal(protectedTab.isPinned,true,'sticky protection survives native reload');
@@ -85,7 +97,7 @@ exports.run=async()=>{
   const targeted=await vscode.workspace.openTextDocument(vscode.Uri.parse('untitled:after-reload-targeted.txt'));
   await vscode.window.showTextDocument(targeted,{viewColumn:panelGroup().viewColumn,preview:false});
   await until(()=>panelGroup().tabs.length===1,'targeted routing resumes without Repair after reload');
-  const result={passed:true,version:ext.packageJSON.version,runtimeInput:process.env.BAYS_EXTENSION_PATH||path.resolve(__dirname,'..'),profile:root,nativeReload:true,explicitBookmarkSurvivesReload:true,explicitRestoreButtonAfterReload:true,automaticWidthResume:true,widthAndPositionPreserved:true,automaticRoutingResume:true,dirtyContentsPreserved:true,before:before.geometry,after:await rects()};
+  const result={passed:true,version:ext.packageJSON.version,runtimeInput:process.env.BAYS_EXTENSION_PATH||path.resolve(__dirname,'..'),profile:root,nativeReload:true,terminalProcessPreserved:true,terminalPid:before.terminalPid,explicitBookmarkSurvivesReload:true,explicitRestoreButtonAfterReload:true,automaticWidthResume:true,widthAndPositionPreserved:true,automaticRoutingResume:true,dirtyContentsPreserved:true,before:before.geometry,after:await rects()};
   fs.writeFileSync(path.join(__dirname,'reload-native-runtime.json'),JSON.stringify(result,null,2));
   await page.screenshot({path:path.join(__dirname,'reload-native.png')});
   await browser.close();

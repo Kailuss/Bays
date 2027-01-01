@@ -65,7 +65,7 @@ export function registerNativeGroups(
   refresh: () => void,
 ) {
   let creating = false;
-  context.subscriptions.push(vscode.commands.registerCommand('bays.createNativeGroup', async () => {
+  context.subscriptions.push(vscode.commands.registerCommand('bays.createEditorGroup', async () => {
     if (creating) { return; }
     creating = true;
     try {

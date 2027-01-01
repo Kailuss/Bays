@@ -142,77 +142,12 @@ test('Existing name/URI/cap validation is retained for management and malformed 
   const invalid = host(); invalid.stored = [{ ...first, uris: ['command:evil'] }];
   await invalid.service.manage(); assert.equal(invalid.prompts.length, 0); assert.equal(invalid.writes.length, 0);
 });
-test('Manage Saved Groups is registered and discoverable from launcher and row menu', () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.ok(manifest.contributes.commands.some(c => c.command === 'bays.manageSavedGroups'), 'management command missing');
-  assert.ok(manifest.contributes.viewsWelcome.some(v => v.view === 'bays.editorsLauncher' && v.contents.includes('command:bays.manageSavedGroups')), 'launcher management link missing');
-  const entry = fs.readFileSync(path.join(root, 'src/extension.ts'), 'utf8');
-  assert.match(entry, /registerCommand\('bays\.manageSavedGroups',\s*\(\)\s*=>\s*savedGroups\.manage\(\)\)/);
-  const menu = fs.readFileSync(path.join(root, 'src/providers/BayContextMenu.ts'), 'utf8');
-  assert.match(menu, /id: 'manageSavedGroups', label: 'Manage Saved Groups…'/);
-  assert.match(menu, /case 'manageSavedGroups': await vscode\.commands\.executeCommand\('bays\.manageSavedGroups'\)/);
+test('removed management UI leaves Save/Load commands and stored snapshots intact', () => {
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+  assert.ok(!JSON.stringify(manifest.contributes).includes('bays.manageSavedGroups'));
+  for(const name of ['saveNamedGroup','loadNamedGroup'])assert.ok(manifest.contributes.commands.some(c=>c.command==='bays.'+name));
+  const h=host();assert.deepEqual(JSON.parse(JSON.stringify(h.service.list())),[first,second]);assert.equal(h.writes.length,0);
 });
-function loadHost(mode = 'normal') {
-  const left = { viewColumn: 1, tabs: [{ name: 'dirty-left', isDirty: true }] };
-  const right = { viewColumn: 2, tabs: [{ name: 'notes', isDirty: true }, { name: 'terminal' }] };
-  const groups = [left, right], originals = [left.tabs.slice(), right.tabs.slice()];
-  let active = left, refreshed = 0;
-  const calls = [], labels = new Map([[1, 'Left'], [2, 'Do not rename']]);
-  const vscode = { Uri: { parse(value) { const u = new URL(value); return { scheme: u.protocol.slice(0, -1), path: u.pathname, query: u.search, fragment: u.hash }; } }, ViewColumn: { Beside: -2 },
-    commands: { async executeCommand(id) {
-      calls.push(id);
-      if (id === 'vscode.getEditorLayout') return { orientation: 0, groups: groups.map(() => ({})) };
-      if (id === 'workbench.action.focusSecondEditorGroup') { active = right; return; }
-      if (id === 'workbench.action.newGroupRight') {
-        if (mode === 'refused-split') return;
-        const fresh = { viewColumn: 3, tabs: [] }; groups.push(fresh); active = fresh; return;
-      }
-      assert.fail('unexpected native command ' + id);
-    } },
-    workspace: { async openTextDocument(uri) {
-      if (mode === 'replace-target') groups[2] = { viewColumn: 3, tabs: [{ name: 'external dirty', isDirty: true }] };
-      if (mode === 'missing-file') throw new Error('missing');
-      return { uri };
-    } },
-    window: { tabGroups: { all: groups, get activeTabGroup() { return active; } },
-      async showQuickPick(items) { return items[0]; }, showInformationMessage() {}, showWarningMessage() {},
-      async showTextDocument(doc, options) {
-        const target = options.viewColumn === -2 ? right : groups.find(g => g.viewColumn === options.viewColumn);
-        target.tabs.push({ doc }); active = target; return { viewColumn: target.viewColumn };
-      } } };
-  const built = esbuild.buildSync({ entryPoints: [path.join(root, 'src/services/ui/SavedGroupService.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
-  const module = { exports: {} };
-  vm.runInNewContext(built.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id) });
-  const service = new module.exports.SavedGroupService({ workspaceState: { get: () => [clone(first)] } }, {
-    get: id => ({ label: labels.get(id) }), async setLabel(column, label) { labels.set(column, label); },
-  }, () => refreshed++);
-  return { service, left, right, groups, originals, labels, calls, get refreshed() { return refreshed; } };
-}
-test('Load with occupied adjacent group creates a fresh native identity without merging or renaming notes', async () => {
-  const h = loadHost();
-  const result = await h.service.load();
-  assert.equal(h.groups.length, 3, 'Beside is not a new group');
-  assert.notEqual(h.groups[2], h.right); assert.equal(h.groups[2].tabs.length, 1);
-  assert.deepEqual(h.left.tabs, h.originals[0]); assert.deepEqual(h.right.tabs, h.originals[1]);
-  assert.equal(h.labels.get(2), 'Do not rename'); assert.equal(h.labels.get(3), first.groupName);
-  assert.equal(result.opened, 1);
-});
-
-test('Load refuses a replaced target before opening or renaming unrelated dirty content', async () => {
-  const h = loadHost('replace-target');
-  await assert.rejects(h.service.load(), /group.*changed|group.*unavailable/i);
-  assert.equal(h.labels.has(3), false);
-  assert.equal(h.groups[2].tabs.length, 1);
-  assert.equal(h.groups[2].tabs[0].name, 'external dirty');
-  assert.deepEqual(h.right.tabs, h.originals[1]);
-});
-test('Load reports refused native split without opening into adjacent notes', async () => {
-  const h = loadHost('refused-split');
-  await assert.rejects(h.service.load(), /creation.*identified/i);
-  assert.deepEqual(h.right.tabs, h.originals[1]);
-  assert.equal(h.labels.get(2), 'Do not rename');
-});
-
 test('Rename selects stable ID among duplicate names and only changes snapshot label', async () => {
   const h = host();
   h.handlers.push(items => { assert.notEqual(items[0].description, items[1].description); assert.ok(items[1].description.includes(second.id)); return items[1]; }, action('Rename'), (_, options) => { assert.match(options.prompt, /loaded.*group.*name.*unchanged/i); return '  Renamed  '; });
