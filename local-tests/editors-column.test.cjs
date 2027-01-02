@@ -201,6 +201,18 @@ test('native panel publication adopts exclusivity without a manual repair action
  assert.equal(h.controller.diagnostics().enabled,true);
  assert.ok(h.calls.every(([id])=>id!=='vscode.setEditorLayout'));
 });
+test('new-column initialization handles viewColumn publication after native tab events',async()=>{
+ const h=host();h.groups[1].tabs=[];h.layout={orientation:0,groups:[{size:500},{size:500},{size:500}]};
+ let published=false;Object.defineProperty(h.panel,'viewColumn',{get(){return published?h.panelTab.group.viewColumn:undefined;}});
+ const initializing=h.controller.initializeNewColumn();await Promise.resolve();await Promise.resolve();
+ h.groups[1].tabs=[h.panelTab];const tabEvent=h.event();await Promise.resolve();await Promise.resolve();
+ published=true;h.showPanel();
+ const completed=await Promise.race([initializing.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),60))]);
+ if(!completed){await h.event();await initializing;}
+ await tabEvent;assert.equal(completed,true,'view-state publication must finish the pending initialization without another tab event');
+ assert.equal(h.layout.groups[1].size,240);assert.equal(h.controller.diagnostics().enabled,true);
+});
+
 test('new-column initialization waits for its native panel tab rather than missing async creation',async()=>{
  const h=host();h.groups[1].tabs=[];h.layout={orientation:0,groups:[{size:500},{size:500},{size:500}]};
  const initializing=h.controller.initializeNewColumn();await Promise.resolve();await Promise.resolve();

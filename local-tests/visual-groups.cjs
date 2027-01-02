@@ -18,9 +18,9 @@ exports.run=async()=>{
   const uri=vscode.Uri.file(path.join(process.env.BAYS_NATIVE_RUNNER_ROOT,'workspace','visual-dirty.txt'));fs.writeFileSync(uri.fsPath,'original');
   const doc=await vscode.workspace.openTextDocument(uri);await vscode.window.showTextDocument(doc,{preview:false});
   const edit=new vscode.WorkspaceEdit();edit.insert(uri,new vscode.Position(0,0),'DIRTY VISUAL GROUP SENTINEL\n');await vscode.workspace.applyEdit(edit);
-  phase('creating-terminal');const terminal=vscode.window.createTerminal({name:'Hermes visual fixture',location:{viewColumn:1}});phase('terminal-created');terminal.show(true);phase('terminal-shown');const pid=await Promise.race([terminal.processId,new Promise((_,reject)=>setTimeout(()=>reject(Error('Fixture terminal did not start')),7000))]);phase('terminal-pid-ready');
   phase('opening-panel');const panel=await command('bays.openEditorsPanel');phase('panel-opened');
   const chat=vscode.window.createWebviewPanel('claudeVSCodePanel','Visual Claude fixture',3,{enableScripts:true});chat.webview.html='<html><body>Disposable Claude-like fixture</body></html>';
+  phase('creating-terminal');const terminal=vscode.window.createTerminal({name:'Hermes visual fixture',location:{viewColumn:1}});phase('terminal-created');terminal.show(true);phase('terminal-shown');const pid=await Promise.race([terminal.processId,new Promise((_,reject)=>setTimeout(()=>reject(Error('Fixture terminal did not start')),7000))]);phase('terminal-pid-ready');
   phase('closing-sidebar');await command('workbench.action.closeSidebar');phase('sidebar-closed');
   await until(async()=>{for(const f of page.frames())if(await f.getByRole('button',{name:'Create Native Editor Group…',exact:true}).isVisible().catch(()=>false)){frame=f;return true;}return false;},'Editors controls');phase('controls-visible');
   phase('terminal-model');await until(()=>api.stateService.getAllBays().some(b=>b.metadata.label==='Hermes visual fixture'),'terminal row model');phase('terminal-model-ready');

@@ -46,7 +46,7 @@ exports.run=async()=>{
   for(const [g,original]of tabs)assert.deepEqual(g.tabs.filter(t=>t!==newTab),original,'original native order/identities preserved');
   await row(-1,'locked-old.txt').click({button:'right'});
   await frame.locator('.bays-menu-item-label').filter({hasText:/^Native pane controls$/}).hover();
-  const paneScope=extension.id==='Lovervoid.bays'?'Bays controls only':'routing + close protection';
+  const paneScope=extension.id==='Lovervoid.bays'&&!vscode.workspace.getConfiguration('bays').get('nativeGroupProtection',false)?'Bays controls only':'routing + close protection';
   await until(()=>frame.locator('.bays-menu-item-label').filter({hasText:'Lock Native Pane ('+paneScope+')'}).count(),'separate stateful native pane lock accessible after submenu delay');
   await page.keyboard.press('Escape');
   await command('workbench.action.focusSecondEditorGroup');await wait(1000);

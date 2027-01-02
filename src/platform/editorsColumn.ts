@@ -153,12 +153,14 @@ export function registerEditorsColumn(context: vscode.ExtensionContext, getPanel
           else if (group()) { finish(true); }
         };
         cleanup.push(vscode.window.tabGroups.onDidChangeTabs(check),
-          vscode.window.tabGroups.onDidChangeTabGroups(check), panel.onDidDispose(() => finish(false)));
+          vscode.window.tabGroups.onDidChangeTabGroups(check), panel.onDidChangeViewState(check),
+          panel.onDidDispose(() => finish(false)));
         context.subscriptions.push({ dispose() { finish(false); } });
         check();
       });
       if (!ready) { return; }
     }
+    refresh();
     const source = group();
     const members = membership();
     const layout = await readFlat();
