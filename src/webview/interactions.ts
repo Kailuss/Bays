@@ -361,8 +361,15 @@ export function initInteractions(): void {
     const target = e.target instanceof Element ? e.target : null;
     if (!target) { return; }
 
-    // Los grupos no tienen menú contextual: sus tres acciones ya son botones.
-    if (target.closest('.group-header')) { e.preventDefault(); return; }
+    if (target.closest('.group-header') || !target.closest('.bay')) {
+      if (target.closest('input, textarea, .bays-menu')) { return; }
+      e.preventDefault();
+      BaysContextMenu.show({ x: e.clientX, y: e.clientY,
+        items: [{ id: 'terminal', label: 'New Terminal' }, { id: 'file', label: 'New File' }],
+        onSelect: id => { if (id === 'terminal' || id === 'file') { post({ type: 'createContent', kind: id }); } },
+      });
+      return;
+    }
 
     const bay = target.closest<HTMLElement>('.bay');
     const bayId = bay?.dataset.bayId;

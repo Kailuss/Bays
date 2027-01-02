@@ -29,3 +29,6 @@ CLAUDE.md
 # Los .vsix de builds anteriores viven en la raiz; vsce empaqueta el DIRECTORIO.
 *.vsix
 
+
+local-tests/**
+public-pr/**

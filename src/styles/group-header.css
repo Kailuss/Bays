@@ -363,7 +363,8 @@ body.vscode-high-contrast-light .group-header {
 
 /* Locked, the padlock does not wait for the pointer: it is the only notice that
    the bays of this group are missing their close button. */
-.group-header[data-locked="true"] .group-lock-btn {
+.group-header[data-locked="true"] .group-lock-btn,
+.group-header[data-visual="true"] .group-lock-btn {
   visibility: visible;
   opacity: 1;
 }

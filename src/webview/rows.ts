@@ -92,7 +92,7 @@ function iconSlot(key: string): HTMLSpanElement {
 function workingSlot(): HTMLSpanElement {
   const slot = el('span', 'bay-icon working');
   slot.appendChild(glyph(ICONS.row.working));
-  setTip(slot, t('Claude is working'));
+  setTip(slot, t('Running (observed activity)'));
   return slot;
 }
 
@@ -235,7 +235,8 @@ export function buildBayBlock(bay: BayView, layout: RowLayout): HTMLDivElement {
   const block = el('div', 'bay-block');
   block.dataset.bayId  = bay.id;
   block.dataset.pinned = String(bay.pinned);
-  block.dataset.groupid = String(bay.groupId);
+  block.dataset.groupid = String(bay.listGroupId ?? bay.groupId);
+  block.dataset.nativeGroupid = String(bay.groupId);
 
   if (bay.unmovable) { block.dataset.unmovable = 'true'; }
   if (bay.variants.length > 0) { block.classList.add('has-children'); }
@@ -264,6 +265,9 @@ export function buildGroupHeader(group: GroupView): HTMLDivElement {
   header.dataset.groupid = String(group.id);
   header.dataset.color   = group.color;
   header.dataset.locked  = String(group.locked);
+  header.dataset.visual = String(group.visual === true);
+  const overflow = group.visual && group.id === -1000000;
+  header.draggable = group.visual === true && !overflow;
 
   // What the group IS, ahead of its name: the two together are what names the
   // group at a glance. It is not a control and takes no hover; what reports the
@@ -277,19 +281,25 @@ export function buildGroupHeader(group: GroupView): HTMLDivElement {
   header.appendChild(label);
 
   const actions = el('span', 'group-actions');
-  actions.appendChild(groupButton(group.id, 'renameGroup', ICONS.group.rename, t('Rename Group')));
-  actions.appendChild(groupButton(group.id, 'setGroupColor', ICONS.group.color, t('Set Color')));
+  if (!overflow) {
+    actions.appendChild(groupButton(group.id, 'renameGroup', ICONS.group.rename, t('Rename Group')));
+    actions.appendChild(groupButton(group.id, 'setGroupColor', ICONS.group.color, t('Set Color')));
+  }
 
-  // El candado refleja el estado además de alternarlo: bloqueado, el botón se
-  // queda visible sin hover (ver group-header.css) y es el único indicio de por
-  // qué a las bays de este grupo les falta la X.
-  const lock = groupButton(
-    group.id, 'toggleGroupLock',
-    group.locked ? ICONS.group.locked : ICONS.group.unlocked,
-    group.locked ? t('Unlock Group') : t('Lock Group'),
-  );
-  lock.classList.add('group-lock-btn');
-  actions.appendChild(lock);
+  // Visual locks freeze incoming membership; only native locks protect closes.
+  if (!overflow) {
+    const lock = groupButton(
+      group.id, 'toggleGroupLock',
+      group.locked ? ICONS.group.locked : ICONS.group.unlocked,
+      group.visual ? (group.locked ? 'Unlock incoming files' : 'Lock incoming files') : (group.locked ? t('Unlock Group') : t('Lock Group')),
+    );
+    lock.classList.add('group-lock-btn');
+    lock.setAttribute('aria-pressed', String(group.locked));
+    lock.title += group.visual ? ' — list membership only; native panes unchanged' : group.locked
+      ? ' — restore original sticky states'
+      : ' — protect native closes; preview tabs become kept';
+    actions.appendChild(lock);
+  }
 
   header.appendChild(actions);
 

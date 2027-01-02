@@ -30,7 +30,6 @@
   "No open bays": "No hay bahías abiertas",
   "Only one group available": "Solo hay un grupo disponible",
   "Pinned": "Anclado",
-  "Claude is working": "Claude está trabajando",
   "Rename Group": "Cambiar el nombre del grupo",
   "Reorder: Coming soon": "Reordenar: próximamente",
   "Select files to add to Copilot Chat context": "Elige los archivos que añadir al contexto del chat de Copilot",
@@ -65,5 +64,6 @@
   "Compare with Active Editor": "Comparar con el editor activo",
   "Open Changes": "Abrir cambios",
   "Split Right": "Dividir a la derecha",
-  "Move to New Window": "Mover a una ventana nueva"
+  "Move to New Window": "Mover a una ventana nueva",
+  "Running (observed activity)": "En ejecución (actividad observada)"
 }

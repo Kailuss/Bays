@@ -1,6 +1,9 @@
 import * as vscode from 'vscode';
 import { BaysWebviewProvider     } from './providers/BaysWebviewProvider';
 import { GroupActions            } from './providers/GroupActions';
+import { SavedGroupService } from './services/ui/SavedGroupService';
+import { VisualGroupService } from './services/ui/VisualGroupService';
+import { NativeTabProtection } from './platform/nativeTabProtection';
 import { BayStateService         } from './services/core/BayStateService';
 import { BaySyncService          } from './services/core/BaySyncService';
 import { BayDragDropService      } from './services/ui/BayDragDropService';
@@ -21,6 +24,9 @@ import { activateLanguageRegistry } from './platform/languageRegistry';
 import { preloadWebviewExtensionIcons } from './platform/webviewExtensionIcons';
 import { Logger                  } from './platform/logger';
 import { TIMINGS }                from './constants/timings';
+import { registerReloadWindow } from './platform/reloadWindow';
+import { registerNativeGroups } from './platform/nativeGroups';
+import { registerEditorsColumn } from './platform/editorsColumn';
 
 export async function activate(context: vscode.ExtensionContext) {
   Logger.initialize();
@@ -32,6 +38,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // indexan por lenguaje (p.ej. .sh vía `languageIds.shellscript`) dependen
     // de él para no caer al icono por defecto.
     activateLanguageRegistry(context);
+    registerReloadWindow(context);
 
     // Core services
     const stateService       = new BayStateService();
@@ -49,7 +56,16 @@ export async function activate(context: vscode.ExtensionContext) {
     const iconManager        = new BayIconManager();
     const themeService       = new ThemeService();
     const copilotService     = new CopilotService();
-    const groupActions       = new GroupActions(groupCustomization);
+    const groupActions       = new GroupActions(groupCustomization, new NativeTabProtection(context));
+    registerNativeGroups(context, (column, label) => groupCustomization.setLabel(column, label),
+      () => stateService.refreshGroupCustomizations());
+    const visualGroups = new VisualGroupService(context, () => stateService.notifyChange());
+    context.subscriptions.push(vscode.commands.registerCommand('bays.createNativeGroup', () => visualGroups.create()));
+    const savedGroups = new SavedGroupService(context, groupCustomization, () => stateService.refreshGroupCustomizations());
+    context.subscriptions.push(
+      vscode.commands.registerCommand('bays.saveNamedGroup', (groupId?: number) => savedGroups.save(groupId)),
+      vscode.commands.registerCommand('bays.loadNamedGroup', () => savedGroups.load()),
+    );
 
     // Lo que la vista conmuta desde un control propio se guarda POR PROYECTO en
     // vez de escribir el settings.json del usuario (ver ViewPrefs).
@@ -82,7 +98,7 @@ export async function activate(context: vscode.ExtensionContext) {
     void iconManager.initialize(context);
 
     // WebviewView provider
-    const provider = new BaysWebviewProvider(
+    const createProvider = (isPanel = false) => new BaysWebviewProvider(
       context.extensionUri,
       stateService,
       copilotService,
@@ -94,14 +110,50 @@ export async function activate(context: vscode.ExtensionContext) {
       viewConfiguration,
       productIcons,
       atriaService,
+      isPanel,
+      visualGroups,
     );
+    const provider = createProvider();
+    const panelProvider = createProvider(true);
+    const refreshProviders = () => { provider.refresh(); panelProvider.refresh(); };
+    context.subscriptions.push(vscode.window.registerWebviewViewProvider(BaysWebviewProvider.viewType, provider));
+    let editorsPanel: vscode.WebviewPanel | undefined;
+    const columnController = registerEditorsColumn(context, () => editorsPanel);
+    const attachPanel = (panel: vscode.WebviewPanel) => {
+      editorsPanel = panel;
+      columnController.refresh();
+      panelProvider.attachWebview(panel, () => {
+        if (editorsPanel === panel) { void columnController.observeGeometry(); }
+      });
+      panel.onDidDispose(() => {
+        if (editorsPanel === panel) { panelProvider.detachWebview(); editorsPanel = undefined; columnController.refresh(); }
+      });
+      return panel;
+    };
+    context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('bays.editorsPanel', {
+      // Restore only the host-supplied panel. VS Code owns its grid and sizing.
+      async deserializeWebviewPanel(panel) { attachPanel(panel); },
+    }));
+    context.subscriptions.push(vscode.commands.registerCommand('bays.openEditorsPanel', async () => {
+      if (editorsPanel) {
+        await columnController.revealPanel();
+        return editorsPanel;
+      }
+      const panel = attachPanel(vscode.window.createWebviewPanel('bays.editorsPanel', 'Editors',
+        { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+        { enableScripts: true, retainContextWhenHidden: true }));
+      await columnController.initializeNewColumn();
+      return panel;
+    }));
 
-    context.subscriptions.push(
-      vscode.window.registerWebviewViewProvider(
-        BaysWebviewProvider.viewType,
-        provider,
-      ),
-    );
+    // An Activity Bar item is a view container, not a command button. Opening
+    // this empty launcher view reveals the same movable editor panel.
+    const launcher = vscode.window.createTreeView<vscode.TreeItem>('bays.editorsLauncher', {
+      treeDataProvider: { getChildren: () => [], getTreeItem: item => item },
+    });
+    context.subscriptions.push(launcher, launcher.onDidChangeVisibility(event => {
+      if (event.visible) { void vscode.commands.executeCommand('bays.openEditorsPanel'); }
+    }));
 
     //· Configuration reload
     context.subscriptions.push(
@@ -109,7 +161,7 @@ export async function activate(context: vscode.ExtensionContext) {
         // Lo PRIMERO: un ajuste editado a mano tira lo guardado para esa clave,
         // así que el repintado que va detrás lee ya lo que gobierna.
         viewPrefs.forgetConfigured(e);
-        if (e.affectsConfiguration('bays')) { provider.refresh(); }
+        if (e.affectsConfiguration('bays')) { refreshProviders(); }
       }),
     );
 
@@ -118,7 +170,7 @@ export async function activate(context: vscode.ExtensionContext) {
     //  extensión cuyo icono de webview renderizamos.
     context.subscriptions.push(
       vscode.extensions.onDidChange(() => {
-        void preloadWebviewExtensionIcons().then(() => provider.refresh());
+        void preloadWebviewExtensionIcons().then(() => refreshProviders());
       }),
     );
 
@@ -144,7 +196,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     //· Preload extension-owned webview icons (Claude Code, …) then repaint so the
     //  real brand logo replaces the placeholder codicon. Non-blocking.
-    void preloadWebviewExtensionIcons().then(() => provider.refresh());
+    void preloadWebviewExtensionIcons().then(() => refreshProviders());
 
     //· Claude Code chat tabs: replace the 24-char native tab title with the full
     //  conversation title read from Claude's transcripts. Enrich on load, on
@@ -192,6 +244,14 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
       { dispose: () => { if (enrichTimer) { clearTimeout(enrichTimer); } } },
       stateService.onDidChangeState(scheduleEnrich),
+      // A session rename is a native label event, not necessarily a row rebuild
+      // or a transcript write. Refresh its title through the same guarded queue.
+      vscode.window.tabGroups.onDidChangeTabs(event => {
+        if (event.changed.some(tab => tab.input instanceof vscode.TabInputWebview
+          && tab.input.viewType.toLowerCase().includes('claudevscodepanel'))) {
+          scheduleEnrich();
+        }
+      }),
     );
     // The watcher already coalesces on its own side, and the first pass is the
     // one nobody is waiting behind: both go straight through.
@@ -200,32 +260,36 @@ export async function activate(context: vscode.ExtensionContext) {
 
     //· Register commands
     registerBayCommands(context, stateService, viewPrefs);
-    context.subscriptions.push(viewPrefs.onDidChange(() => provider.refresh()));
+    context.subscriptions.push(viewPrefs.onDidChange(() => refreshProviders()));
     registerGroupCommands(context, stateService, groupActions);
     registerCopilotCommands(context, copilotService, stateService);
 
     context.subscriptions.push(
-      vscode.commands.registerCommand('bays.refresh', () => provider.refresh()),
+      vscode.commands.registerCommand('bays.refresh', () => refreshProviders()),
     );
 
     //· Refresh on theme change
     context.subscriptions.push(
-      themeService.onDidChangeTheme(() => provider.refresh()),
+      themeService.onDidChangeTheme(() => refreshProviders()),
     );
 
     //· Refresh when icons are reloaded (e.g., theme change)
     context.subscriptions.push(
-      iconManager.onDidInitialize(() => provider.refreshTheme()),
+      iconManager.onDidInitialize(() => { provider.refreshTheme(); panelProvider.refreshTheme(); }),
     );
 
     //· El pack de iconos de producto: lo unico que se mueve es una hoja de
     //  estilo, y cada glifo que nombra ya esta en pantalla con el id contra el
     //  que casa esa regla. Asi que no se vuelve a componer ninguna lista.
     context.subscriptions.push(
-      productIcons.onDidChange(() => void provider.sendProductIcons()),
+      productIcons.onDidChange(() => void Promise.all([provider.sendProductIcons(), panelProvider.sendProductIcons()])),
     );
 
     Logger.log('Editor Bays activated successfully');
+    if (process.env.BAYS_LOCAL_TEST === '1') {
+      return { rows: () => panelProvider.snapshotRows(), stateService, dragDropService, provider: panelProvider, sidebarProvider: provider, visualGroups, savedGroups, columnController, claudeConversation };
+    }
+    return undefined;
   } catch (error) {
     Logger.error('Activation failed', error);
     throw error;

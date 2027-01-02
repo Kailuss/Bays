@@ -1,5 +1,5 @@
 {
-  "description": "Your open editors as a vertical list in the sidebar, with groups, variants and git state.",
+  "description": "Local Bays fork: observed terminal activity, native ordering, movable editor panel.",
   "command.refresh": "Refresh",
   "command.openBay": "Open Bay",
   "command.closeBay": "Close Bay",

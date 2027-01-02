@@ -34,7 +34,9 @@
     "sidetabs"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:bays.openEditorsPanel",
+    "onWebviewPanel:bays.editorsPanel"
   ],
   "main": "./dist/extension.js",
   "l10n": "./l10n",
@@ -49,12 +51,27 @@
     }
   },
   "contributes": {
+    "configurationDefaults": {
+      "workbench.editor.autoLockGroups": {
+        "mainThreadWebview-bays.editorsPanel": true
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {
           "id": "baysContainer",
           "title": "%container.baysContainer%",
           "icon": "media/activity-bar.svg"
+        },
+        {
+          "id": "bays-launcher",
+          "title": "Open Movable Editors",
+          "icon": "media/activity-bar.svg"
+        },
+        {
+          "id": "bays-reload",
+          "title": "Reload Window",
+          "icon": "media/reload-window.svg"
         }
       ]
     },
@@ -65,9 +82,71 @@
           "id": "bays",
           "name": "%view.bays.name%"
         }
+      ],
+      "bays-reload": [
+        {
+          "id": "bays.reloadLauncher",
+          "name": "Reload Window",
+          "type": "tree",
+          "visibility": "visible"
+        }
+      ],
+      "bays-launcher": [
+        {
+          "id": "bays.editorsLauncher",
+          "name": "Open Movable Editors",
+          "type": "tree",
+          "visibility": "visible"
+        }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "bays.reloadLauncher",
+        "contents": "[Reload Window\u2026](command:bays.reloadWindow)\nRequires confirmation. Unsaved edits and running Claude, Hermes or other extensions may be interrupted."
+      },
+      {
+        "view": "bays.editorsLauncher",
+        "contents": "[Open Movable Editors](command:bays.openEditorsPanel)\n[Centre Editors](command:bays.centreEditors)\n[Create Native Editor Group\u2026](command:bays.createNativeGroup)\n[Create Editor Group\u2026](command:bays.createEditorGroup)"
+      }
+    ],
     "commands": [
+      {
+        "command": "bays.centreEditors",
+        "title": "Centre Editors",
+        "category": "Editors"
+      },
+      {
+        "command": "bays.createNativeGroup",
+        "title": "Create Native Editor Group\u2026",
+        "category": "Editors"
+      },
+      {
+        "command": "bays.createEditorGroup",
+        "title": "Create Editor Group\u2026",
+        "category": "Editors"
+      },
+      {
+        "command": "bays.reloadWindow",
+        "title": "Reload Window\u2026",
+        "category": "Editors",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "bays.saveNamedGroup",
+        "title": "Save Named Group\u2026",
+        "category": "Editors"
+      },
+      {
+        "command": "bays.loadNamedGroup",
+        "title": "Load Saved Group\u2026",
+        "category": "Editors"
+      },
+      {
+        "command": "bays.openEditorsPanel",
+        "title": "Open Movable Editors",
+        "category": "Editors"
+      },
       {
         "command": "bays.refresh",
         "title": "%command.refresh%",
@@ -254,6 +333,23 @@
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "bays.saveAll",
+          "when": "view == bays && bays.hasUnsavedBays",
+          "group": "navigation@1"
+        },
+        {
+          "submenu": "bays.viewOptions",
+          "when": "view == bays",
+          "group": "navigation@2"
+        },
+        {
+          "command": "bays.reloadWindow",
+          "when": "view == bays.reloadLauncher",
+          "group": "navigation@1"
+        }
+      ],
       "commandPalette": [
         {
           "command": "bays.openBay",
@@ -336,18 +432,6 @@
           "when": "false"
         }
       ],
-      "view/title": [
-        {
-          "command": "bays.saveAll",
-          "when": "view == bays && bays.hasUnsavedBays",
-          "group": "navigation@1"
-        },
-        {
-          "submenu": "bays.viewOptions",
-          "when": "view == bays",
-          "group": "navigation@2"
-        }
-      ],
       "bays.viewOptions": [
         {
           "command": "bays.toggleCompactMode",
@@ -362,6 +446,11 @@
     "configuration": {
       "title": "%config.title%",
       "properties": {
+        "bays.nativeGroupProtection": {
+          "type": "boolean",
+          "default": false,
+          "description": "Experimental: explicit group Lock/Unlock also owns the native routing lock and sticky keyboard/mouse close protection. Requires workbench.editor.preventPinnedEditorClose=keyboardAndMouse. Previews become kept. Off preserves the original Bays-only lock; existing native leases are released by explicit Unlock. Native actions require a single horizontal editor row."
+        },
         "bays.showFilePath": {
           "type": "boolean",
           "default": true,
@@ -389,14 +478,19 @@
         },
         "bays.paths.separator": {
           "type": "string",
-          "enum": ["\\", "/", "›", "•"],
+          "enum": [
+            "\\",
+            "/",
+            "\u203a",
+            "\u2022"
+          ],
           "enumItemLabels": [
             "%config.paths.separator.backslash.label%",
             "%config.paths.separator.slash.label%",
             "%config.paths.separator.chevron.label%",
             "%config.paths.separator.bullet.label%"
           ],
-          "default": "›",
+          "default": "\u203a",
           "scope": "window",
           "description": "%config.paths.separator%"
         },
@@ -448,9 +542,10 @@
     "vsix": "node scripts/release.js package",
     "release": "node scripts/release.js publish",
     "lint": "eslint src",
-    "test": "node esbuild.js --tests && node --test \"out/test/*.test.js\"",
+    "test": "node esbuild.js --tests && node --test \"out/test/*.test.js\" && node --test local-tests/reload-window.test.cjs local-tests/editors-column.test.cjs local-tests/native-groups.test.cjs local-tests/column-ui.test.cjs local-tests/saved-groups.test.cjs local-tests/drag-drop.test.cjs local-tests/native-tab-protection.test.cjs local-tests/group-identity.test.cjs local-tests/upstream-compatibility.test.cjs local-tests/native-launch-policy.test.cjs local-tests/group-event.test.cjs local-tests/claude-renames.test.cjs local-tests/visual-groups.test.cjs local-tests/compact-toolbar.test.cjs",
     "compile-tests": "tsc -p tsconfig.integration.json --outDir out",
-    "test:integration": "npm run compile-tests && node esbuild.js && vscode-test"
+    "test:integration": "npm run compile-tests && node esbuild.js && vscode-test",
+    "test:native": "node local-tests/native-launch.cjs"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
@@ -464,6 +559,7 @@
     "mocha": "^11.7.5",
     "npm-run-all": "^4.1.5",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.54.0"
+    "typescript-eslint": "^8.54.0",
+    "playwright-core": "^1.66.1"
   }
 }

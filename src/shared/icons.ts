@@ -78,6 +78,14 @@ export const ICONS = {
     unlocked  : 'unlock',
   },
 
+  /** Explicit actions for the movable Editors column. */
+  column: {
+    centre: 'layout-centered',
+    reload: 'debug-restart',
+    createVisual: 'list-tree',
+    createPane: 'split-horizontal',
+  },
+
   /** Una variante cuyo tipo de diff no se ha podido clasificar. */
   variant: {
     generic : 'diff',
@@ -135,6 +143,7 @@ export type IconName =
   | (typeof ICONS)['state'][keyof (typeof ICONS)['state']]
   | (typeof ICONS)['row'][keyof (typeof ICONS)['row']]
   | (typeof ICONS)['group'][keyof (typeof ICONS)['group']]
+  | (typeof ICONS)['column'][keyof (typeof ICONS)['column']]
   | (typeof ICONS)['variant'][keyof (typeof ICONS)['variant']]
   | (typeof ICONS)['menu'][keyof (typeof ICONS)['menu']]
   | (typeof ICONS)['bay'][keyof (typeof ICONS)['bay']]

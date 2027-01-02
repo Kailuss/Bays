@@ -16,6 +16,14 @@ export function registerBayCommands(
     if (typeof arg === 'string') { return stateService.getBayById(arg); }
     return undefined;
   };
+  const mutable = (arg: unknown) => {
+    const bay = resolve(arg);
+    if (bay && stateService.getGroup(bay.state.groupId)?.isLocked) {
+      void vscode.window.showWarningMessage('Unlock this group before closing or moving its tabs.');
+      return undefined;
+    }
+    return bay;
+  };
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bays.openBay', async (arg: unknown) => {
@@ -24,21 +32,25 @@ export function registerBayCommands(
     }),
 
     vscode.commands.registerCommand('bays.closeBay', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (bay) { await (stateService.getHierarchyService()?.closeBayWithVariants(bay) ?? bay.close()); }
     }),
 
     vscode.commands.registerCommand('bays.closeOthers', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (bay) { await bay.closeOthers(); }
     }),
 
     vscode.commands.registerCommand('bays.closeToRight', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (bay) { await bay.closeBelow(stateService.baysBelow(bay)); }
     }),
 
     vscode.commands.registerCommand('bays.closeAll', async () => {
+      if (stateService.getGroups().some(g => g.isLocked)) {
+        void vscode.window.showWarningMessage('Unlock protected groups before Close All.');
+        return;
+      }
       await vscode.commands.executeCommand(VSCODE_COMMANDS.CLOSE_ALL_EDITORS);
     }),
 
@@ -86,7 +98,7 @@ export function registerBayCommands(
     }),
 
     vscode.commands.registerCommand('bays.moveToGroup', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (!bay) { return; }
 
       const groups = vscode.window.tabGroups.all;
@@ -96,7 +108,7 @@ export function registerBayCommands(
       }
 
       const options = groups
-        .filter(g => g.viewColumn !== bay.state.viewColumn)
+        .filter(g => g.viewColumn !== bay.state.viewColumn && !stateService.getGroup(g.viewColumn)?.isLocked)
         .map(g => ({ label: `Group ${g.viewColumn}`, viewColumn: g.viewColumn }));
 
       const selected = await vscode.window.showQuickPick(options, {
@@ -106,7 +118,7 @@ export function registerBayCommands(
       // Con sus variantes, como `bays.closeBay` unas líneas más arriba y por lo
       // mismo: la orden actúa sobre la bay, y una bay es su fila más lo que
       // cuelga de ella.
-      if (selected) {
+      if (selected && mutable(arg) && !stateService.getGroup(selected.viewColumn)?.isLocked) {
         await (stateService.getHierarchyService()?.moveBayWithVariants(bay, selected.viewColumn)
                ?? bay.moveToGroup(selected.viewColumn));
       }
@@ -117,7 +129,7 @@ export function registerBayCommands(
     // context menu calls). Without these registrations, invoking the contributed
     // command ids raised "command not found".
     vscode.commands.registerCommand('bays.closeGroup', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (bay) { await bay.closeGroup(); }
     }),
 
@@ -147,7 +159,7 @@ export function registerBayCommands(
     }),
 
     vscode.commands.registerCommand('bays.moveToNewWindow', async (arg: unknown) => {
-      const bay = resolve(arg);
+      const bay = mutable(arg);
       if (bay) { await bay.moveToNewWindow(); }
     }),
 

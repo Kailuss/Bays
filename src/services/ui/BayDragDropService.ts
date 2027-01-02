@@ -1,4 +1,6 @@
 import { BayStateService } from '../core/BayStateService';
+import * as vscode from 'vscode';
+import { BayHelpers } from '../../models/BayHelpers';
 import { Bay }    from '../../models/Bay';
 import { Logger }          from '../../platform/logger';
 
@@ -16,17 +18,51 @@ import { Logger }          from '../../platform/logger';
 export type MoveRefusal = 'no-bay' | 'variant' | 'pinned' | 'locked' | 'no-group' | 'failed';
 
 /**
- * Service dedicated to drag & drop management of bays.
- * Handles reordering logic respecting restrictions:
- * - Pinned bays cannot be moved
- * - Pinned bays always stay at the top
- * - Cannot drag an unpinned bay over the pinned section
- * - Child bays (variants) cannot be dragged independently
+ * Dragging a visible row relocates exactly one live native tab. Native tab
+ * events reconcile the result; no separate panel ordering is stored.
+ * Cross-group moves retain the upstream pinned/locked-group safeguards.
  * 
  * @see services/ui/AGENT.md for detailed patterns
  */
 export class BayDragDropService {
   constructor(private readonly stateService: BayStateService) {}
+
+  /** Select one existing native input; activation alone retains native multiselection. */
+  private async selectOne(tab: vscode.Tab, activate: () => Promise<void>): Promise<() => void> {
+    const group = tab.group;
+    const input = tab.input;
+    // Native state updates can replace the input wrapper without replacing its
+    // resource or owning Tab. Keep identity guards on the Tab and input meaning.
+    const sameInput = () => {
+      const current = tab.input;
+      if (current === input) { return true; }
+      if (!current || !input || Object.getPrototypeOf(current) !== Object.getPrototypeOf(input)) { return false; }
+      if (current instanceof vscode.TabInputText || current instanceof vscode.TabInputNotebook
+        || current instanceof vscode.TabInputCustom) {
+        return current.uri.toString() === (input as typeof current).uri.toString();
+      }
+      if (current instanceof vscode.TabInputTextDiff || current instanceof vscode.TabInputNotebookDiff) {
+        const original = input as typeof current;
+        return current.original.toString() === original.original.toString()
+          && current.modified.toString() === original.modified.toString();
+      }
+      if (current instanceof vscode.TabInputWebview) {
+        return current.viewType === (input as vscode.TabInputWebview).viewType;
+      }
+      // Terminal inputs carry no resource fields; the captured Tab is their seat.
+      return current instanceof vscode.TabInputTerminal;
+    };
+    const groups = vscode.window.tabGroups.all.map(g => ({ group: g, column: g.viewColumn }));
+    const valid = () => groups.length === vscode.window.tabGroups.all.length
+      && groups.every((item, i) => vscode.window.tabGroups.all[i] === item.group && item.group.viewColumn === item.column)
+      && sameInput() && tab.group === group && group.tabs.includes(tab)
+      && vscode.window.tabGroups.activeTabGroup === group && group.activeTab === tab;
+    await activate();
+    if (!valid()) { throw new Error('Drag source activation changed; no editor was moved.'); }
+    await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', group.tabs.indexOf(tab));
+    if (!valid()) { throw new Error('Drag selection changed; no editor was moved.'); }
+    return () => { if (!valid()) { throw new Error('Drag selection changed before dispatch; no editor was moved.'); } };
+  }
 
   /**
    * Reorders a bay within the same group.
@@ -35,76 +71,33 @@ export class BayDragDropService {
    * @param insertPosition - 'before' to insert before, 'after' to insert after
    * @returns true if reordering was successful, false if blocked by restrictions
    */
-  reorderWithinGroup(
+  async reorderWithinGroup(
     sourceBayId: string,
     targetBayId: string,
     insertPosition: 'before' | 'after',
-  ): boolean {
+  ): Promise<boolean> {
     const sourceBay = this.stateService.getBayById(sourceBayId);
     const targetBay = this.stateService.getBayById(targetBayId);
 
     if (!sourceBay || !targetBay) { return false; }
     if (sourceBay.state.groupId !== targetBay.state.groupId) { return false; }
+    if (this.stateService.getGroup(sourceBay.state.groupId)?.isLocked) { return false; }
 
-    // Restriction: child bays cannot be moved (linked to their parent)
-    if (sourceBay.metadata.sourceBayId) {
-      Logger.log('[DragDrop] Blocked: Child bays cannot be dragged independently');
-      return false;
-    }
-
-    // Restriction: pinned bays cannot be moved
-    if (sourceBay.state.isPinned) { return false; }
-
-    const group = this.stateService.getGroup(sourceBay.state.groupId);
-    if (!group) { return false; }
-
-    // Calculate index of last pinned bay
-    const lastPinnedIndex = this.findLastPinnedIndex(group.bays);
-
-    // Find current indices
-    const sourceIndex = group.bays.findIndex(t => t.metadata.id === sourceBayId);
-    const targetIndex = group.bays.findIndex(t => t.metadata.id === targetBayId);
-
-    if (sourceIndex === -1 || targetIndex === -1) { return false; }
-
-    // Calculate final insertion position
-    let insertIndex = insertPosition === 'before' ? targetIndex : targetIndex + 1;
-
-    // Restriction: don't allow unpinned bay to move over pinned section
-    if (!sourceBay.state.isPinned && insertIndex <= lastPinnedIndex) {
-      return false;
-    }
-
-    // If target bay is pinned, also block
-    if (targetBay.state.isPinned && !sourceBay.state.isPinned) {
-      return false;
-    }
-
-    // If moving to same position, do nothing
-    if (sourceIndex === insertIndex || sourceIndex === insertIndex - 1) {
-      return false;
-    }
-
-    // Perform reordering
-    group.bays.splice(sourceIndex, 1);
-
-    // Adjust insertIndex if needed (if we removed before insertion point)
-    if (sourceIndex < insertIndex) {
-      insertIndex--;
-    }
-
-    group.bays.splice(insertIndex, 0, sourceBay);
-
-    // Update indexInGroup for all bays in the group
-    group.bays.forEach((bay, idx) => {
-      bay.state.indexInGroup = idx;
-    });
-
-    // No UI notification here: the webview commits the DOM move client-side as
-    // part of the drop animation, so firing a full rebuild would only fight it.
-    // The in-memory order is already updated above. If this reorder is rejected
-    // (returns false), the caller refreshes to restore the authoritative order.
-    return true;
+    const tab = BayHelpers.findNativeTab(sourceBay.metadata, sourceBay.state);
+    const targetTab = BayHelpers.findNativeTab(targetBay.metadata, targetBay.state);
+    if (!tab || !targetTab || tab.group !== targetTab.group) { return false; }
+    try {
+      const validateSelection = await this.selectOne(tab, () => sourceBay.activate());
+      if (!tab.group.tabs.includes(targetTab)) { return false; }
+      // Recompute positions after activation; native tab order may have changed.
+      const from = tab.group.tabs.indexOf(tab);
+      let to = tab.group.tabs.indexOf(targetTab) + (insertPosition === 'after' ? 1 : 0);
+      if (from < to) { to--; }
+      if (from === to) { return false; }
+      validateSelection();
+      await vscode.commands.executeCommand('moveActiveEditor', { to: 'position', by: 'tab', value: to + 1 });
+      return true;
+    } catch { return false; }
   }
 
   /**
@@ -119,7 +112,7 @@ export class BayDragDropService {
     sourceBayId: string,
     targetGroupId: number,
     targetBayId?: string,
-    //insertPosition?: 'before' | 'after',
+    insertPosition: 'before' | 'after' = 'before',
   ): Promise<MoveRefusal | null> {
     const sourceBay = this.stateService.getBayById(sourceBayId);
     // Los dos rechazos de este metodo que no decian nada, dichos: un drop que no
@@ -130,12 +123,6 @@ export class BayDragDropService {
       return 'no-bay';
     }
 
-    // Restriction: child bays (variants) follow their parent — never move alone.
-    // Mirrors reorderWithinGroup; without it a variant could be torn off its group.
-    if (sourceBay.metadata.sourceBayId) {
-      Logger.log('[DragDrop] Blocked: variant bays cannot be moved between groups');
-      return 'variant';
-    }
 
     // Restriction: pinned bays cannot be moved
     if (sourceBay.state.isPinned) {
@@ -149,7 +136,7 @@ export class BayDragDropService {
     // was a back door to the close button the lock takes away — and that stopped
     // being true when the move became a relocation of the live tab. The
     // restriction did not: taking a bay out of a locked group is taking it out.
-    // Reordering INSIDE the group stays allowed; nothing leaves there.
+    // Reordering inside a locked group is also refused by reorderWithinGroup.
     const sourceGroup = this.stateService.getGroup(sourceBay.state.groupId);
     if (sourceGroup?.isLocked) {
       Logger.log('[DragDrop] Blocked: source group is locked');
@@ -157,6 +144,7 @@ export class BayDragDropService {
     }
 
     const targetGroup = this.stateService.getGroup(targetGroupId);
+    if (targetGroup?.isLocked) { return 'locked'; }
     if (!targetGroup) {
       Logger.warn('[DragDrop] Blocked: no group ' + targetGroupId
         + ' (open: ' + this.stateService.getGroups().map(g => g.id).join(', ') + ')');
@@ -172,21 +160,36 @@ export class BayDragDropService {
       }
     }
 
-    // Relocate to the destination group, VARIANTS INCLUDED. What travels is the
-    // block — a bay with its diffs and its preview under it — so the move is
-    // composed by the hierarchy service, the same way closing is: the model does
-    // not reach the hierarchy, and a bay is its row plus what hangs off it.
-    //
-    // Without that, dragging a bay to another group left its variants under the
-    // header it came from: orphan rows there, and the bay offering the button
-    // that opens them again because as far as it knows none ever appeared.
-    //
-    // Every row relocates as a live tab, so the bay IDs change (they embed the
-    // viewColumn) and native tab events rebuild the view.
+    // One visible row is one live native tab. Do not move hidden variant clusters.
     try {
-      const hierarchy = this.stateService.getHierarchyService();
-      await (hierarchy?.moveBayWithVariants(sourceBay, targetGroupId)
-             ?? sourceBay.moveToGroup(targetGroupId));
+      const targetBay = targetBayId ? this.stateService.getBayById(targetBayId) : undefined;
+      const tab = BayHelpers.findNativeTab(sourceBay.metadata, sourceBay.state);
+      const destination = BayHelpers.nativeGroup(targetGroupId);
+      const targetTab = targetBay ? BayHelpers.findNativeTab(targetBay.metadata, targetBay.state) : undefined;
+      if (!tab || !destination || destination === tab.group
+        || (targetBayId && (!targetTab || targetTab.group !== destination))) { return 'failed'; }
+      const validateSelection = await this.selectOne(tab, () => sourceBay.activate());
+      if (!vscode.window.tabGroups.all.includes(destination) || destination.viewColumn !== targetGroupId
+        || (targetTab && !destination.tabs.includes(targetTab))) { return 'failed'; }
+      const previous = [...destination.tabs];
+      const source = tab.group;
+      validateSelection();
+      await BayHelpers.moveActiveEditorToGroup(destination.viewColumn);
+      const added = destination.tabs.filter(t => !previous.includes(t));
+      const moved = added[0];
+      if (source.tabs.includes(tab) || !vscode.window.tabGroups.all.includes(destination)
+        || added.length !== 1 || destination.tabs.length !== previous.length + 1
+        || previous.some(t => !destination.tabs.includes(t))
+        || vscode.window.tabGroups.activeTabGroup !== destination || destination.activeTab !== moved) { return 'failed'; }
+      if (targetTab) {
+        const validateMoved = await this.selectOne(moved, async () => undefined);
+        if (!destination.tabs.includes(targetTab)) { return 'failed'; }
+        const tabs = destination.tabs;
+        let to = tabs.indexOf(targetTab) + (insertPosition === 'after' ? 1 : 0);
+        if (tabs.indexOf(moved) < to) { to--; }
+        validateMoved();
+        await vscode.commands.executeCommand('moveActiveEditor', { to: 'position', by: 'tab', value: to + 1 });
+      }
       return null;
     } catch (error) {
       Logger.error('[BayDragDrop] Failed to move bay between groups:', error);
@@ -206,6 +209,8 @@ export class BayDragDropService {
 
     if (!sourceBay || !targetBay) { return false; }
 
+    if (this.stateService.getGroup(sourceBay.state.groupId)?.isLocked
+      || this.stateService.getGroup(targetBay.state.groupId)?.isLocked) { return false; }
     // Pinned bays cannot be moved
     if (sourceBay.state.isPinned) { return false; }
 

@@ -4,6 +4,11 @@ The tab bar works until it doesn't. Open a dozen files and the tabs shrink, then
 
 **Bays puts your open editors in a vertical list in the sidebar**, where a name stays readable however many of them there are.
 
+An additional experimental [movable Editors panel](docs/movable-editors.md) can
+live between content groups. It uses native manual sizing, width-preserving
+centring, compact controls, saved groups and optional native protection. The original sidebar remains available; see the guide for
+supported layouts, native limitations and contributor checks.
+
 ## A list you can actually read
 
 Every open editor gets a row: its name, and the folder it lives in underneath.
@@ -17,10 +22,10 @@ Every open editor gets a row: its name, and the folder it lives in underneath.
 
 Hover a bay and its actions appear. While you are only reading, none of them are on screen.
 
-- **Pin** the files you keep coming back to, and they stay at the top.
+- **Pin** the files you keep coming back to, while following native tab order.
 - **Close** without aiming at a small target.
 - **Add to Copilot Chat** straight from the row.
-- **Do what the file does**: preview a Markdown, an image or a CSV, run a test or a script, format a JSON, send an `.http` request, open a PDF in the app that owns it.
+- **Copy Path** for local files, without activating or previewing them. File-specific actions remain in the context menu.
 
 ## A menu that matches the editor's own
 
@@ -38,14 +43,14 @@ Split the editor and the view gathers each group under a heading of its own.
 
 - **Rename** a group to what it actually is.
 - **Colour** it blue, green, yellow, orange, red or purple, all from your theme.
-- **Lock** it so nothing closes by accident.
+- **Lock** it against Bays close/move actions; native protection is an optional experimental setting.
 - **Fold** it away while you work somewhere else.
 
-## Diffs sit under the file they came from
+## The list follows native tab order
 
-A diff, a staged change, a snapshot or a comparison is drawn indented under its source, as a variant of it.
+A diff, a staged change, a snapshot or a comparison keeps its position in the native editor group.
 
-Three versions of one file stay one entry with three rows beneath it, and the parent says how many it has.
+Related variants retain their relationship without being regrouped ahead of unrelated native tabs.
 
 ## Claude Code conversations keep their name
 

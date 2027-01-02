@@ -184,14 +184,15 @@ export class ClaudeConversationService {
     const titles = states.map(s => s.title);
 
     for (const bay of bays) {
-      const full   = matchConversationTitle(titles, bay.metadata.label);
+      // Match the current tab title, never yesterday's enriched display label.
+      const native = BayHelpers.findNativeTab(bay.metadata, bay.state)?.label;
+      const full = native === undefined ? undefined : matchConversationTitle(titles, native);
       // The same conversation can span two transcripts: working if either is.
       const working = full !== undefined && states.some(s => s.title === full && s.working);
       if ((bay.state.integrations.claude?.working ?? false) !== working) {
         bay.state.integrations = { ...bay.state.integrations, claude: { working } };
         turned.push(bay.metadata.id);
       }
-      const native = BayHelpers.findNativeTab(bay.metadata, bay.state)?.label;
       const desired = full ?? native ?? bay.metadata.label;
 
       if (desired && desired !== bay.metadata.label) {

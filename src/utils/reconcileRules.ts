@@ -30,27 +30,11 @@ export type OrderFacts = {
 /**
  * The order a group keeps after a rebuild.
  *
- * A bay the panel already had keeps its slot, matched by id first and by uri
- * second: ids embed the column, so a split opening or closing renames every id
- * in the groups it renumbers, and the uri is what still says it is the same
- * file. Anything the panel never had goes after, in the order the native strip
- * gives it — which is where a newly opened tab has always landed here.
+ * Native indices are authoritative. Previous panel order is accepted only for
+ * compatibility with the upstream reconcile interface and is never applied.
  */
-export function orderGroup(fresh: readonly OrderFacts[], previous: PreviousOrder): string[] {
-  // Id matches rank before uri matches before unknowns; inside each band the
-  // previous slot (or the native index) decides. Three bands, so a uri match can
-  // never jump ahead of a bay that was found by its exact id.
-  const rank = (bay: OrderFacts): [number, number] => {
-    const byId = previous.byId.get(bay.id);
-    if (byId !== undefined) { return [0, byId]; }
-    const byUri = bay.uriKey === undefined ? undefined : previous.byUri.get(bay.uriKey);
-    if (byUri !== undefined) { return [1, byUri]; }
-    return [2, bay.nativeIndex];
-  };
-  return [...fresh]
-    .map(bay => ({ bay, r: rank(bay) }))
-    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.bay.nativeIndex - b.bay.nativeIndex)
-    .map(({ bay }) => bay.id);
+export function orderGroup(fresh: readonly OrderFacts[], _previous: PreviousOrder): string[] {
+  return [...fresh].sort((a, b) => a.nativeIndex - b.nativeIndex).map(bay => bay.id);
 }
 
 /**

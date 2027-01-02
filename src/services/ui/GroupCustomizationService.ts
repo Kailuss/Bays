@@ -17,10 +17,9 @@ export type GroupCustomization = {
 /**
  * Persiste nombre, color y bloqueo por grupo en el `workspaceState`.
  *
- * La clave es el `viewColumn`. VS Code no expone ningún identificador estable de
- * grupo de editores, así que al cerrar un split las columnas se renumeran y la
- * personalización se queda con la columna, no con el grupo que la tenía. Es la
- * única clave disponible con la API pública.
+ * Persists each native group's latest column, following public TabGroup object
+ * identity during moves/renumbering. Across reloads VS Code restores those
+ * positions; no unsupported durable native group ID is inferred.
  */
 export class GroupCustomizationService {
   private data: Record<string, GroupCustomization>;
@@ -34,6 +33,28 @@ export class GroupCustomizationService {
     for (const [key, custom] of Object.entries(this.data)) {
       if (custom.color === undefined) { continue; }
       this.data[key] = { ...custom, color: parseGroupColor(custom.color) };
+    }
+    const native = vscode.window?.tabGroups;
+    if (native && typeof native.onDidChangeTabGroups === 'function') {
+      let positions = new Map(native.all.map(group => [group, group.viewColumn]));
+      const subscription = native.onDidChangeTabGroups(() => {
+        const groups = [...native.all];
+        const previous = this.data;
+        const next = { ...previous };
+        for (const [group, column] of positions) {
+          if (!groups.includes(group) || group.viewColumn !== column) { delete next[String(column)]; }
+        }
+        for (const group of groups) {
+          const column = positions.get(group);
+          if (column !== undefined && previous[String(column)]) { next[String(group.viewColumn)] = previous[String(column)]; }
+        }
+        positions = new Map(groups.map(group => [group, group.viewColumn]));
+        if (JSON.stringify(next) !== JSON.stringify(this.data)) {
+          this.data = next;
+          void this.persist();
+        }
+      });
+      context.subscriptions?.push(subscription);
     }
   }
 

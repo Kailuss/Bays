@@ -368,25 +368,8 @@ export class BayStateService {
    * Reordena una bay después de pin/unpin.
    * Mueve la bay justo después de la última bay pinneada en su grupo.
    */
-  private reorderAfterPinChange(bayId: string): void {
-    const bay = this.bays.get(bayId);
-    if (!bay) { return; }
-
-    const group = this.groups.get(bay.state.groupId);
-    if (!group) { return; }
-
-    // Remove the bay from its current position
-    const idx = group.bays.findIndex(t => t.metadata.id === bayId);
-    if (idx === -1) { return; }
-    group.bays.splice(idx, 1);
-
-    // Find the insertion point: after the last pinned bay
-    let insertAt = 0;
-    for (let i = 0; i < group.bays.length; i++) {
-      if (group.bays[i].state.isPinned) { insertAt = i + 1; }
-    }
-
-    group.bays.splice(insertAt, 0, bay);
+  private reorderAfterPinChange(_bayId: string): void {
+    // Pinning is a native action; its tab event decides the order, never a private sort.
     this._onDidChangeState.fire();
   }
 

@@ -172,6 +172,8 @@ export type BayView = {
    */
   working?  : boolean;
   groupId   : number;
+  /** Presentation-only section; never a native editor group ID. */
+  listGroupId?: number;
   state?    : BayStateCode;
   canClose  : boolean;
   /** El botón de chat solo se ofrece con Copilot disponible y con uri. */
@@ -187,6 +189,7 @@ export type BayView = {
 
 /** La cabecera de un grupo de editores. */
 export type GroupView = {
+  visual?: boolean;
   id      : number;
   label   : string;
   color   : BayGroupColor;
@@ -380,6 +383,12 @@ export type WebviewToHostMessage =
   | DropBayMessage
   | RenameGroupMessage
   | SetGroupColorMessage
+  | { type: 'centreEditors' }
+  | { type: 'reloadWindow' }
+  | { type: 'createNativeGroup' }
+  | { type: 'createEditorGroup' }
+  | { type: 'createContent'; kind: 'file' | 'terminal' }
+  | { type: 'moveVisualGroup'; groupId: number; targetGroupId: number; position: 'before' | 'after' }
   | ToggleGroupLockMessage;
 
 //= HOW A PATH IS WRITTEN

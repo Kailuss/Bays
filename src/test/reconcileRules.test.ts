@@ -11,43 +11,43 @@ const known = (ids: string[], uris: string[] = []) => ({
   byUri: new Map(uris.map((u, i) => [u, i])),
 });
 
-test('orderGroup: keeps the order the panel already had, not the native one', () => {
+test('orderGroup: native order wins over stale panel order', () => {
   // The user dragged c above a; the native strip still says a, b, c.
   const fresh = [
     { id: 'a', nativeIndex: 0 },
     { id: 'b', nativeIndex: 1 },
     { id: 'c', nativeIndex: 2 },
   ];
-  assert.deepEqual(orderGroup(fresh, known(['c', 'a', 'b'])), ['c', 'a', 'b']);
+  assert.deepEqual(orderGroup(fresh, known(['c', 'a', 'b'])), ['a', 'b', 'c']);
 });
 
-test('orderGroup: a bay nobody knew goes after the known ones, in native order', () => {
+test('orderGroup: new tabs stay in their native position', () => {
   const fresh = [
     { id: 'new2', nativeIndex: 0 },
     { id: 'a', nativeIndex: 1 },
     { id: 'new1', nativeIndex: 2 },
   ];
-  assert.deepEqual(orderGroup(fresh, known(['a'])), ['a', 'new2', 'new1']);
+  assert.deepEqual(orderGroup(fresh, known(['a'])), ['new2', 'a', 'new1']);
 });
 
-test('orderGroup: falls back to the uri when the id moved (a split renumbered the column)', () => {
+test('orderGroup: renumbered columns still use native order', () => {
   // ids embed the column: after closing a split, file:///b-2 became file:///b-1.
   const fresh = [
     { id: 'file:///a-1', uriKey: 'file:///a', nativeIndex: 0 },
     { id: 'file:///b-1', uriKey: 'file:///b', nativeIndex: 1 },
   ];
   const previous = known(['file:///b-2', 'file:///a-2'], ['file:///b', 'file:///a']);
-  assert.deepEqual(orderGroup(fresh, previous), ['file:///b-1', 'file:///a-1']);
+  assert.deepEqual(orderGroup(fresh, previous), ['file:///a-1', 'file:///b-1']);
 });
 
-test('orderGroup: an id match wins over a uri match', () => {
+test('orderGroup: old id and uri ranks cannot override native position', () => {
   const fresh = [
     { id: 'x', uriKey: 'u1', nativeIndex: 0 },
     { id: 'y', uriKey: 'u2', nativeIndex: 1 },
   ];
   // y is known by id at 0; x only by uri at 0, which ranks it behind every id match.
   const previous = { byId: new Map([['y', 0]]), byUri: new Map([['u1', 0]]) };
-  assert.deepEqual(orderGroup(fresh, previous), ['y', 'x']);
+  assert.deepEqual(orderGroup(fresh, previous), ['x', 'y']);
 });
 
 test('orphanedVariants: a variant whose parent is not open is orphaned', () => {
